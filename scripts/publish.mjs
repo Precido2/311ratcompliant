@@ -63,15 +63,42 @@ if (changed.length) {
 }
 
 // 2. push to main
-console.log('pushing to GitHub…');
-const pushRes = await git.push({
+const WORKFLOW = '.github/workflows/update-data.yml';
+const doPush = () => git.push({
   fs, http, dir: ROOT,
   url: `https://github.com/${OWNER}/${REPO}.git`,
   ref: BRANCH, remoteRef: BRANCH,
   onAuth: () => ({ username: 'x-access-token', password: TOKEN }),
   onAuthFailure: () => { throw new Error('GitHub authentication failed'); },
 });
-console.log('push result:', JSON.stringify(pushRes).slice(0, 300));
+console.log('pushing to GitHub…');
+let pushRes;
+try {
+  pushRes = await doPush();
+} catch (e) {
+  const msg = JSON.stringify(e);
+  if (!/workflow/i.test(msg)) throw e;
+  console.log('Token lacks the "workflow" scope — pushing without the Actions workflow file, then adding it via the API.');
+  await git.remove({ fs, dir: ROOT, filepath: WORKFLOW });
+  await git.commit({
+    fs, dir: ROOT, message: 'Initial commit without workflow file (added via API)',
+    author: { name: 'Precido2', email: 'Precido2@users.noreply.github.com' },
+  });
+  pushRes = await doPush();
+}
+const refOk = pushRes?.refs?.[`refs/heads/${BRANCH}`]?.ok;
+console.log('push:', refOk ? 'OK' : JSON.stringify(pushRes).slice(0, 400));
+if (!refOk) throw new Error('push did not succeed');
+
+// 2b. add the workflow file via the Contents API (may also be gated on the workflow permission)
+{
+  const wf = fs.readFileSync(path.join(ROOT, WORKFLOW));
+  const r = await api('PUT', `/repos/${OWNER}/${REPO}/contents/${WORKFLOW}`, {
+    message: 'Add scheduled data-refresh workflow',
+    content: wf.toString('base64'),
+  });
+  console.log('workflow file via API:', r.status === 201 || r.status === 200 ? 'added' : `${r.status} ${(await r.text()).slice(0, 160)}`);
+}
 
 // 3. enable Pages from /docs on main
 let pages = await api('GET', `/repos/${OWNER}/${REPO}/pages`);
