@@ -122,5 +122,9 @@ for (const [gid, members] of groups) {
 }
 
 manifest.totals = { complaints: grandTotal, geolocated: grandGeo, missing_coords: grandTotal - grandGeo, proactive: grandPro, by_type: typeTotals };
+if (!grandTotal) {
+  console.log('\nNo raw data found — leaving existing docs/data untouched.');
+  process.exit(0);
+}
 fs.writeFileSync(path.join(OUT_DIR, 'manifest.json'), JSON.stringify(manifest, null, 1));
 console.log(`\nTOTAL: ${grandTotal} records, ${grandGeo} geolocated (${(100 * grandGeo / grandTotal).toFixed(1)}%), ${manifest.cities.length} cities`);

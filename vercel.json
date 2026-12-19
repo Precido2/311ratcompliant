@@ -1,5 +1,5 @@
 {
-  "buildCommand": null,
-  "installCommand": null,
+  "buildCommand": "echo static site, nothing to build",
+  "installCommand": "echo no install needed",
   "outputDirectory": "docs"
 }
