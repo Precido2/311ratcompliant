@@ -38,7 +38,16 @@
         <span id="stat-geo">—</span>
         <span id="stat-cities">—</span>
       </div>
+      <p id="insight" class="insight" aria-live="polite"></p>
       <div id="loading" class="loading" hidden><span class="spinner" aria-hidden="true"></span><span id="loading-text">Loading…</span></div>
+    </section>
+
+    <section class="group" aria-labelledby="h-style">
+      <h2 id="h-style">Map style</h2>
+      <div class="seg" role="group" aria-label="Map style">
+        <button type="button" class="seg-btn" data-mode="heat" aria-pressed="true">Heat map<small>where it clusters</small></button>
+        <button type="button" class="seg-btn" data-mode="type" aria-pressed="false">Colored by type<small>what was reported</small></button>
+      </div>
     </section>
 
     <section class="group" aria-labelledby="h-cities">
@@ -82,6 +91,17 @@
       <p class="hint" id="geo-hint">Records without coordinates are kept in the dataset and in CSV exports, but cannot be drawn on the map.</p>
     </section>
 
+    <section class="group" aria-labelledby="h-bycity">
+      <h2 id="h-bycity">Complaints by city</h2>
+      <div id="by-city" class="bars"></div>
+      <p class="hint">Click a city to zoom to it. Counts reflect how often people report, not how many rats there are.</p>
+    </section>
+
+    <section class="group" aria-labelledby="h-bytype">
+      <h2 id="h-bytype">Complaints by type</h2>
+      <div id="by-type" class="bars"></div>
+    </section>
+
     <section class="group hist-group" aria-labelledby="h-hist">
       <h2 id="h-hist">Complaints per month</h2>
       <div class="hist-wrap">
@@ -106,8 +126,7 @@
   <main id="map-wrap">
     <div id="map" role="application" aria-label="Interactive map of rat complaints"></div>
     <div class="map-legend" id="map-legend">
-      <span class="legend-dot" aria-hidden="true"></span>
-      <span>Each glow is one geolocated complaint. Brighter spots mean more complaints nearby.</span>
+      <div id="legend-body"></div>
     </div>
     <div class="map-toast" id="map-toast" hidden></div>
   </main>

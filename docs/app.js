@@ -10,6 +10,14 @@ const SHORT_TYPE = {
   rodent_infestation: 'Infestation',
   other_rodent: 'Other rodent',
 };
+const TYPE_COLORS = {
+  rat_sighting: '#ff7a1a',
+  rodent_control_request: '#3fc1e8',
+  rodent_proactive_baiting: '#a48bff',
+  rodent_infestation: '#ff4d78',
+  other_rodent: '#7fd36b',
+};
+const typeColor = k => TYPE_COLORS[k] || '#f2a13c';
 const DAY = 86400000;
 const PROACTIVE_TYPE = 'rodent_proactive_baiting';
 
@@ -36,6 +44,7 @@ const state = {
   types: new Set(),
   from: '', to: '',          // YYYY-MM-DD
   geoOnly: true,
+  mode: 'heat',              // 'heat' | 'type'
   fromDay: 0, toDay: 0,
 };
 let manifest = null;
@@ -98,6 +107,41 @@ function loadChunk(cityId, year, variant = '') {
   return p;
 }
 
+// ---------- heat map helpers ----------
+const HEAT_LUT = (() => {
+  const stops = [[0, 120, 20, 0, 0], [0.12, 190, 45, 4, 120], [0.4, 255, 112, 16, 195], [0.7, 255, 185, 72, 232], [1, 255, 240, 200, 255]];
+  const lut = new Uint8ClampedArray(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255; let s = 0;
+    while (s < stops.length - 2 && t > stops[s + 1][0]) s++;
+    const a = stops[s], b = stops[s + 1], f = Math.max(0, Math.min(1, (t - a[0]) / (b[0] - a[0])));
+    for (let k = 0; k < 4; k++) lut[i * 4 + k] = a[k + 1] + (b[k + 1] - a[k + 1]) * f;
+  }
+  return lut;
+})();
+function boxBlur(src, w, h, r) {
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length), win = 2 * r + 1;
+  for (let y = 0; y < h; y++) {
+    let sum = 0; const row = y * w;
+    for (let x = -r; x <= r; x++) sum += src[row + Math.max(0, Math.min(w - 1, x))] * (x < 0 || x >= w ? 0 : 1);
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = sum / win;
+      const add = x + r + 1, rem = x - r;
+      sum += (add < w ? src[row + add] : 0) - (rem >= 0 ? src[row + rem] : 0);
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let y = -r; y <= r; y++) sum += y >= 0 && y < h ? tmp[y * w + x] : 0;
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = sum / win;
+      const add = y + r + 1, rem = y - r;
+      sum += (add < h ? tmp[add * w + x] : 0) - (rem >= 0 ? tmp[rem * w + x] : 0);
+    }
+  }
+  return out;
+}
+
 // ---------- map ----------
 let map, canvasLayer;
 const view = { lons: new Float32Array(0), mercYs: new Float32Array(0), chunkRef: [], rowRef: new Int32Array(0), n: 0 };
@@ -152,26 +196,61 @@ function initMap() {
       const dpr = this._dpr, w = this._canvas.width, h = this._canvas.height;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, w, h);
-      const { lons, mercYs, n } = view;
+      const { lons, mercYs, typeAt, n } = view;
       if (!n) return;
       const zoom = map.getZoom();
       const world = 256 * Math.pow(2, zoom);
       const origin = map.getPixelOrigin();
       const ox = origin.x, oy = origin.y;
-      const r = (zoom <= 9 ? 1.45 : zoom <= 11 ? 1.8 : 2.3) * dpr;
-      c.setTransform(1, 0, 0, 1, 0, 0);
-      c.globalCompositeOperation = 'lighter';
-      // deep orange so additive overlap climbs amber → yellow → only extreme density whitens
-      c.fillStyle = 'rgba(255, 116, 18, 0.30)';
-      const W = w, H = h;
-      for (let i = 0; i < n; i++) {
-        const sx = (lons[i] * world - ox) * dpr;
-        if (sx < -r || sx > W + r) continue;
-        const sy = (mercYs[i] * world - oy) * dpr;
-        if (sy < -r || sy > H + r) continue;
-        c.fillRect(sx - r, sy - r, r * 2, r * 2);
+      if (state.mode === 'heat') {
+        // density grid -> blur -> colour ramp scaled to what is in view, so hot spots stay readable at any zoom
+        const cell = Math.max(2, Math.round(3 * dpr));
+        const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
+        let g = new Float32Array(gw * gh);
+        for (let i = 0; i < n; i++) {
+          const gx = ((lons[i] * world - ox) * dpr / cell) | 0;
+          if (gx < 0 || gx >= gw) continue;
+          const gy = ((mercYs[i] * world - oy) * dpr / cell) | 0;
+          if (gy < 0 || gy >= gh) continue;
+          g[gy * gw + gx]++;
+        }
+        const br = zoom <= 6 ? 2 : zoom <= 9 ? 3 : zoom <= 11 ? 4 : 5;
+        for (let k = 0; k < 3; k++) g = boxBlur(g, gw, gh, br);
+        let max = 0;
+        for (let i = 0; i < g.length; i++) if (g[i] > max) max = g[i];
+        if (max > 0) {
+          const img = new ImageData(gw, gh), px = img.data, lm = Math.log1p(max);
+          for (let i = 0; i < g.length; i++) {
+            const t = g[i] > max * 0.004 ? Math.log1p(g[i]) / lm : 0;
+            const o = HEAT_LUT[Math.min(255, (t * 255) | 0) * 4 + 3] ? Math.min(255, (t * 255) | 0) * 4 : 0;
+            px[i * 4] = HEAT_LUT[o]; px[i * 4 + 1] = HEAT_LUT[o + 1]; px[i * 4 + 2] = HEAT_LUT[o + 2]; px[i * 4 + 3] = t ? HEAT_LUT[o + 3] : 0;
+          }
+          const tmp = document.createElement('canvas'); tmp.width = gw; tmp.height = gh;
+          tmp.getContext('2d').putImageData(img, 0, 0);
+          c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+          c.drawImage(tmp, 0, 0, gw * cell, gh * cell);
+        }
+      } else {
+        // one colored mark per complaint, colored by standardized type
+        const r = (zoom <= 7 ? 1.5 : zoom <= 10 ? 1.7 : zoom <= 11 ? 2.4 : 4) * dpr;
+        const round = zoom >= 12;
+        for (let t = 0; t < typeKeys.length; t++) {
+          c.fillStyle = typeColor(typeKeys[t]);
+          c.globalAlpha = zoom <= 8 ? 0.6 : zoom <= 11 ? 0.5 : 0.85;
+          if (round) c.beginPath();
+          for (let i = 0; i < n; i++) {
+            if (typeAt[i] !== t) continue;
+            const sx = (lons[i] * world - ox) * dpr;
+            if (sx < -r || sx > w + r) continue;
+            const sy = (mercYs[i] * world - oy) * dpr;
+            if (sy < -r || sy > h + r) continue;
+            if (round) { c.moveTo(sx + r, sy); c.arc(sx, sy, r, 0, 6.2832); }
+            else c.fillRect(sx - r, sy - r, r * 2, r * 2);
+          }
+          if (round) c.fill();
+        }
+        c.globalAlpha = 1;
       }
-      c.globalCompositeOperation = 'source-over';
       // keep screen-space cache for hit-testing
       this._hit = { world, ox, oy, dpr };
     },
@@ -209,7 +288,7 @@ function openPopup(ch, ri) {
   const detail = intern.list[ch.detail[ri]] || '';
   const source = (city.sources && city.sources[ch.src[ri]]) || city.sources?.[0] || { dataset_name: city.dataset_name };
   const html = `
-    <div class="pop-title">${esc(SHORT_TYPE[tKey] || tKey)}</div>
+    <div class="pop-title"><span class="pop-dot" style="background:${typeColor(tKey)}"></span>${esc(SHORT_TYPE[tKey] || tKey)}</div>
     <div class="pop-meta"><b>${esc(city.name)}, ${esc(city.state)}</b> · ${dayToYmd(ch.day[ri])}<br>
     Original label: ${esc(orig)}${detail ? ' — ' + esc(detail) : ''}<br>
     ${lat.toFixed(5)}, ${lon.toFixed(5)}</div>
@@ -272,6 +351,9 @@ async function refresh() {
   buildView();
   canvasLayer && canvasLayer._reset();
   renderStats();
+  renderInsight();
+  renderBreakdown();
+  renderLegend();
   renderHistogram();
   renderExportHint();
 }
@@ -282,6 +364,8 @@ function buildView() {
   // first pass: count matches
   const chunks = [];
   let total = 0, geoTotal = 0;
+  const cityCounts = new Map();
+  const typeCounts = new Array(typeKeys.length).fill(0);
   const wantPro = typeSet.has(PROACTIVE_TYPE);
   for (const cid of state.cities) {
     const c = cityById.get(cid);
@@ -296,7 +380,9 @@ function buildView() {
         const d = ch.day[i];
         if (d < fromDay || d > toDay) continue;
         if (!typeSet.has(typeIndexKey(ch.type[i]))) continue;
-        if (ch.geo[i]) { gcnt++; cnt++; } else if (!geoOnly) cnt++;
+        if (ch.geo[i]) { gcnt++; cnt++; } else if (!geoOnly) cnt++; else continue;
+        typeCounts[ch.type[i]]++;
+        cityCounts.set(cid, (cityCounts.get(cid) || 0) + 1);
       }
       if (cnt || gcnt) chunks.push({ ch, cnt, gcnt });
       total += cnt; geoTotal += gcnt;
@@ -304,7 +390,7 @@ function buildView() {
   }
   // allocate
   const lons = new Float32Array(geoTotal), mercYs = new Float32Array(geoTotal);
-  const chunkAt = new Int32Array(geoTotal), rowAt = new Int32Array(geoTotal);
+  const chunkAt = new Int32Array(geoTotal), rowAt = new Int32Array(geoTotal), typeAt = new Uint8Array(geoTotal);
   let gi = 0;
   for (let ci = 0; ci < chunks.length; ci++) {
     const ch = chunks[ci].ch;
@@ -317,6 +403,7 @@ function buildView() {
       mercYs[gi] = mercY(ch.lat[i]);
       chunkAt[gi] = ci;
       rowAt[gi] = i;
+      typeAt[gi] = ch.type[i];
       gi++;
     }
   }
@@ -332,10 +419,10 @@ function buildView() {
       months[monthIndex(d) - fromM]++;
     }
   }
-  viewAll = { chunks, total, geoTotal, months, fromM, toM };
+  viewAll = { chunks, total, geoTotal, months, fromM, toM, cityCounts, typeCounts };
   view.lons = lons; view.mercYs = mercYs; view.n = gi;
   view.chunkRef = chunks.map(x => x.ch);
-  view.chunkAt = chunkAt; view.rowAt = rowAt;
+  view.chunkAt = chunkAt; view.rowAt = rowAt; view.typeAt = typeAt;
 }
 
 function typeIndexKey(idx) { return typeKeys[idx] || 'other_rodent'; }
@@ -360,6 +447,72 @@ function renderStats() {
   $('#stat-cities').textContent = `${nCities} ${nCities === 1 ? 'city' : 'cities'}`;
   $('#stat-count').parentElement.querySelector('.stat-label').textContent = state.geoOnly ? 'complaints on the map' : 'complaints in view';
   $('#map-legend').style.opacity = shown ? '1' : '0.35';
+}
+
+// ---------- UI: plain-English summary, breakdown, legend ----------
+function renderInsight() {
+  const v = viewAll, el = $('#insight');
+  if (!v) return;
+  const shown = state.geoOnly ? v.geoTotal : v.total;
+  if (!shown) { el.textContent = 'No complaints match these filters. Try a wider date range, or turn on more cities or types.'; return; }
+  const cities = [...v.cityCounts.entries()].sort((a, b) => b[1] - a[1]);
+  const types = v.typeCounts.map((c, i) => [typeKeys[i], c]).sort((a, b) => b[1] - a[1]);
+  const parts = [];
+  if (cities.length > 1) {
+    const [cid, cnt] = cities[0];
+    parts.push(`<b>${esc(cityById.get(cid).name)}</b> has the most complaints here (${Math.round(100 * cnt / shown)}%).`);
+  }
+  const [tk, tc] = types[0];
+  parts.push(`Most common report: <b>${esc(SHORT_TYPE[tk] || tk)}</b> (${Math.round(100 * tc / shown)}%).`);
+  el.innerHTML = parts.join(' ');
+}
+
+function renderBreakdown() {
+  const v = viewAll;
+  if (!v) return;
+  const shown = state.geoOnly ? v.geoTotal : v.total;
+  const bar = (name, count, color, extra = '') =>
+    `<${extra ? 'button type="button" data-city="' + extra + '"' : 'div'} class="bar-row">
+       <span class="bar-name">${name}</span>
+       <span class="bar-track"><span class="bar-fill" style="width:${shown ? Math.max(1.5, 100 * count / shown) : 0}%;background:${color}"></span></span>
+       <span class="bar-val">${fmt(count)} <i>${shown ? Math.round(100 * count / shown) : 0}%</i></span>
+     </${extra ? 'button' : 'div'}>`;
+  const cities = [...v.cityCounts.entries()].sort((a, b) => b[1] - a[1]);
+  $('#by-city').innerHTML = cities.length
+    ? cities.map(([cid, n]) => { const c = cityById.get(cid); return bar(`${esc(c.name)}, ${esc(c.state)}`, n, 'var(--amber)', cid); }).join('')
+    : '<p class="hint">Nothing to show.</p>';
+  $('#by-city').querySelectorAll('button[data-city]').forEach(b => b.addEventListener('click', () => fitToCities([b.dataset.city])));
+  const types = v.typeCounts.map((c, i) => [typeKeys[i], c]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  $('#by-type').innerHTML = types.length
+    ? types.map(([k, n]) => bar(esc(SHORT_TYPE[k] || k), n, typeColor(k))).join('')
+    : '<p class="hint">Nothing to show.</p>';
+}
+
+function renderLegend() {
+  const el = $('#legend-body');
+  if (state.mode === 'heat') {
+    el.innerHTML = `<div class="lg-title">Complaint density</div>
+      <div class="lg-ramp"></div>
+      <div class="lg-ends"><span>Few nearby</span><span>Many nearby</span></div>
+      <div class="lg-note">Brighter = more complaints close together, relative to what is in view. Zoom in and click a spot for details.</div>`;
+  } else {
+    const tc = viewAll ? viewAll.typeCounts : [];
+    const keys = typeKeys.filter((k, i) => state.types.has(k) && (tc[i] || 0) > 0);
+    el.innerHTML = `<div class="lg-title">Complaint type</div>` +
+      keys.map(k => `<div class="lg-row"><span class="lg-dot" style="background:${typeColor(k)}"></span>${esc(SHORT_TYPE[k] || k)}</div>`).join('') +
+      `<div class="lg-note">One mark per complaint. Click a mark for details.</div>`;
+  }
+  document.querySelectorAll('.seg-btn').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === state.mode ? 'true' : 'false'));
+}
+
+function fitToCities(ids = state.cities) {
+  let b = null;
+  for (const id of ids) {
+    const c = cityById.get(id);
+    if (!c || !c.bbox) continue;
+    b = b ? [Math.min(b[0], c.bbox[0]), Math.min(b[1], c.bbox[1]), Math.max(b[2], c.bbox[2]), Math.max(b[3], c.bbox[3])] : [...c.bbox];
+  }
+  if (b) map.fitBounds([[b[1], b[0]], [b[3], b[2]]], { padding: [30, 30], maxZoom: 13 });
 }
 
 // ---------- UI: histogram ----------
@@ -472,7 +625,7 @@ function renderCities() {
     const li = document.createElement('li');
     const cb = document.createElement('input');
     cb.type = 'checkbox'; cb.id = 'city-' + c.id; cb.checked = state.cities.has(c.id);
-    cb.addEventListener('change', () => { cb.checked ? state.cities.add(c.id) : state.cities.delete(c.id); refresh(); });
+    cb.addEventListener('change', () => { cb.checked ? state.cities.add(c.id) : state.cities.delete(c.id); refresh(); if (state.cities.size) fitToCities(); });
     const label = document.createElement('label');
     label.htmlFor = cb.id; label.className = 'city-name';
     label.innerHTML = `${esc(c.name)}<span class="st">${esc(c.state)}</span>`;
@@ -495,6 +648,7 @@ function renderTypeChips() {
     b.type = 'button'; b.className = 'chip';
     b.dataset.type = t.key;
     b.title = t.label;
+    b.style.setProperty('--sw', typeColor(t.key));
     b.setAttribute('aria-pressed', state.types.has(t.key) ? 'true' : 'false');
     b.innerHTML = `<span class="swatch" aria-hidden="true"></span>${esc(SHORT_TYPE[t.key] || t.key)}`;
     b.addEventListener('click', () => {
@@ -584,6 +738,7 @@ function syncURL() {
   p.set('from', state.from); p.set('to', state.to);
   if (state.types.size !== manifest.standardized_types.length) p.set('t', [...state.types].join(','));
   if (!state.geoOnly) p.set('geo', '0');
+  if (state.mode !== 'heat') p.set('m', state.mode);
   const qs = p.toString();
   history.replaceState(null, '', qs ? '?' + qs : location.pathname);
 }
@@ -595,6 +750,7 @@ function readURL() {
   if (p.get('t')) state.types = new Set(p.get('t').split(',').filter(k => typeIndex.has(k)));
   else state.types = new Set(manifest.standardized_types.map(t => t.key).filter(k => k !== PROACTIVE_TYPE));
   state.geoOnly = p.get('geo') !== '0';
+  state.mode = p.get('m') === 'type' ? 'type' : 'heat';
   let from = p.get('from'), to = p.get('to');
   const valid = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
   if (valid(from) && valid(to) && ymdToDay(from) <= ymdToDay(to)) {
@@ -664,14 +820,18 @@ async function boot() {
   renderCities();
   renderTypeChips();
   initMap();
+  fitToCities();
   fillAbout();
 
   // controls
   $('#date-from').addEventListener('change', e => { if (e.target.value) setDates(e.target.value, state.to); });
   $('#date-to').addEventListener('change', e => { if (e.target.value) setDates(state.from, e.target.value); });
   document.querySelectorAll('.presets .chip').forEach(b => b.addEventListener('click', () => { const [f, t] = presetRange(b.dataset.preset); setDates(f, t); }));
+  document.querySelectorAll('.seg-btn').forEach(b => b.addEventListener('click', () => {
+    state.mode = b.dataset.mode; syncURL(); renderLegend(); canvasLayer && canvasLayer._draw();
+  }));
   $('#geo-only').addEventListener('change', e => { state.geoOnly = e.target.checked; refresh(); });
-  $('#cities-all').addEventListener('click', () => { state.cities = new Set(manifest.cities.map(c => c.id)); renderCities(); refresh(); });
+  $('#cities-all').addEventListener('click', () => { state.cities = new Set(manifest.cities.map(c => c.id)); renderCities(); refresh(); fitToCities(); });
   $('#cities-none').addEventListener('click', () => { state.cities = new Set(); renderCities(); refresh(); });
   $('#export-btn').addEventListener('click', exportCSV);
   $('#open-about').addEventListener('click', openAbout);
