@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ratline — 311 rat complaints across U.S. cities, mapped</title>
+<meta name="description" content="Ratline maps rodent complaints reported to 311 systems in major U.S. cities. Filter by city and date, explore on an interactive map, and download the data as CSV.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,900&family=Public+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1210'/%3E%3Cpath d='M8 19c0-4 4-7 9-7 3 0 5 1 6 3l3 1-1 2c-1 3-4 5-8 5-4 0-9-1-9-4z' fill='%23f2a13c'/%3E%3Ccircle cx='21' cy='16.6' r='1' fill='%230d1210'/%3E%3Cpath d='M8 19c-2 1-3 3-2 5' stroke='%23f2a13c' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+
+  <aside id="panel" aria-label="Filters and summary">
+    <header class="brand">
+      <svg class="rat-mark" viewBox="0 0 44 32" aria-hidden="true">
+        <path d="M3 21.5c-.4-6.6 5.6-12 13.4-12 4.6 0 7.8 1.6 9.6 4.2l5.2-.4c1.8 0 3.4.8 4.4 2.2l4.9 1.3c.8.2.9 1.3.1 1.7l-3.3 1.6c-1 3.9-5.4 6.9-11.6 7.1-6.3.2-15.1-.2-19.1-2.3-2.2-1.1-3.4-2-3.6-3.4z" fill="currentColor"/>
+        <circle cx="30.6" cy="17.2" r="1.35" fill="var(--ink)"/>
+        <path d="M14 10.2c.4-2.6 2.5-4.4 4.7-4.1 2 .2 3.3 1.9 3 3.9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M3.4 21c-2.2.6-3 2.9-1.6 4.6 1 1.2 2.6 1.2 3.6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+      </svg>
+      <div>
+        <h1>Ratline</h1>
+        <p class="tagline">311 rat complaints across U.S. cities, mapped.</p>
+      </div>
+    </header>
+
+    <section class="stats" aria-live="polite" aria-atomic="true">
+      <div class="stat-main">
+        <span id="stat-count" class="stat-num">—</span>
+        <span class="stat-label">complaints in view</span>
+      </div>
+      <div class="stat-sub">
+        <span id="stat-geo">—</span>
+        <span id="stat-cities">—</span>
+      </div>
+      <div id="loading" class="loading" hidden><span class="spinner" aria-hidden="true"></span><span id="loading-text">Loading…</span></div>
+    </section>
+
+    <section class="group" aria-labelledby="h-cities">
+      <div class="group-head">
+        <h2 id="h-cities">Cities</h2>
+        <div class="mini-actions">
+          <button type="button" class="link-btn" id="cities-all">All</button>
+          <button type="button" class="link-btn" id="cities-none">None</button>
+        </div>
+      </div>
+      <ul id="city-list" class="city-list"></ul>
+    </section>
+
+    <section class="group" aria-labelledby="h-dates">
+      <h2 id="h-dates">Dates</h2>
+      <div class="presets" role="group" aria-label="Date presets">
+        <button type="button" class="chip" data-preset="12m">Last 12 months</button>
+        <button type="button" class="chip" data-preset="3y">Last 3 years</button>
+        <button type="button" class="chip" data-preset="5y">Last 5 years</button>
+        <button type="button" class="chip" data-preset="all">All time</button>
+      </div>
+      <div class="date-row">
+        <label>From <input type="date" id="date-from"></label>
+        <label>To <input type="date" id="date-to"></label>
+      </div>
+      <p id="date-error" class="field-error" hidden>Start date is after end date. Swap them or pick a new range.</p>
+    </section>
+
+    <section class="group" aria-labelledby="h-types">
+      <h2 id="h-types">Complaint type</h2>
+      <div id="type-chips" class="type-chips" role="group" aria-label="Standardized complaint type"></div>
+      <p class="hint">Standardized across cities. Hover a type to see what it covers.</p>
+    </section>
+
+    <section class="group">
+      <label class="switch">
+        <input type="checkbox" id="geo-only" checked>
+        <span class="switch-track" aria-hidden="true"></span>
+        <span>Only show complaints with coordinates</span>
+      </label>
+      <p class="hint" id="geo-hint">Records without coordinates are kept in the dataset and in CSV exports, but cannot be drawn on the map.</p>
+    </section>
+
+    <section class="group hist-group" aria-labelledby="h-hist">
+      <h2 id="h-hist">Complaints per month</h2>
+      <div class="hist-wrap">
+        <svg id="histogram" role="img" aria-label="Monthly complaint counts for the current filters"></svg>
+        <div id="hist-tip" class="tip" hidden></div>
+      </div>
+      <p class="hint" id="hist-hint"></p>
+    </section>
+
+    <section class="group export-group" aria-labelledby="h-export">
+      <h2 id="h-export">Download the data</h2>
+      <button type="button" id="export-btn" class="primary-btn">Download CSV</button>
+      <p class="hint" id="export-hint">Exports every complaint matching your current filters, including latitude and longitude.</p>
+    </section>
+
+    <footer class="panel-foot">
+      <button type="button" class="link-btn" id="open-about">Coverage &amp; limitations</button>
+      <a class="link-btn" href="https://github.com/Precido2/311ratcompliant" target="_blank" rel="noopener">Source code</a>
+    </footer>
+  </aside>
+
+  <main id="map-wrap">
+    <div id="map" role="application" aria-label="Interactive map of rat complaints"></div>
+    <div class="map-legend" id="map-legend">
+      <span class="legend-dot" aria-hidden="true"></span>
+      <span>Each glow is one geolocated complaint. Brighter spots mean more complaints nearby.</span>
+    </div>
+    <div class="map-toast" id="map-toast" hidden></div>
+  </main>
+</div>
+
+<!-- About / coverage / limitations -->
+<div id="about-backdrop" class="backdrop" hidden></div>
+<section id="about" class="drawer" role="dialog" aria-modal="true" aria-labelledby="about-title" hidden>
+  <button type="button" class="drawer-close" id="close-about" aria-label="Close">×</button>
+  <div class="drawer-body">
+    <h2 id="about-title">About this map</h2>
+    <p class="lede">Ratline gathers rodent-related complaints that residents and businesses filed through municipal 311 systems and puts them on one map. Every record keeps its city's original complaint label next to a standardized label, so the data can be compared across cities without losing what was actually reported.</p>
+
+    <h3>What a dot means — and what it doesn't</h3>
+    <p><strong>Complaint volume is not rat population.</strong> A dot marks a complaint, not a rat. Cities differ enormously in how easy it is to report rodents, which department handles the call, whether landlords or tenants complain, and whether a city runs an active baiting program. Chicago's "rodent baiting" requests include many generated by the city's own inspection program. A neighborhood with many complaints may simply have engaged residents; a neighborhood with few may be under-reporting. Use these data to compare places over time and within a city — not to rank rat populations.</p>
+
+    <h3>Standardized complaint types</h3>
+    <p id="about-types"></p>
+
+    <h3>Cities and date ranges</h3>
+    <p>Coverage depends on what each city publishes. Each source below is the city's own open-data feed; counts are as of the last data build.</p>
+    <div class="table-scroll"><table id="coverage-table" class="coverage">
+      <thead><tr><th>City</th><th>Source dataset</th><th>Dates available</th><th>Records</th><th>With coordinates</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+
+    <h3>Known limitations</h3>
+    <ul>
+      <li><strong>Missing coordinates.</strong> Some records have no latitude/longitude (the complaint was filed without an address, or the city suppressed it for privacy). They count in totals and in CSV exports, but they cannot appear on the map. The "Only show complaints with coordinates" switch excludes them from exports too.</li>
+      <li><strong>Different definitions.</strong> "Rodent" complaints range from a single rat sighting (New York City) to a request for the city to bait a building (Chicago, Baltimore, Washington) to a property infestation (Philadelphia). Standardized types make the distinction visible; read the original label in the export.</li>
+      <li><strong>Mice and other animals.</strong> New York City's "Rodent" type includes mouse and gerbil complaints; they are tagged <em>Other rodent-related</em>. New Orleans' "Rodent Complaint (Mice &amp; Rats)" mixes both.</li>
+      <li><strong>Proactive baiting.</strong> Baltimore's "SW-Rat Rubout Proactive" records are city-initiated, not resident complaints. They are tagged separately so you can filter them out.</li>
+      <li><strong>Precision.</strong> Coordinates are usually block-level or rooftop geocodes, sometimes the neighborhood centroid. Some cities round coordinates for privacy.</li>
+      <li><strong>Reporting changes over time.</strong> Cities switch 311 systems, rename categories, or backfill records. Chicago's data is split across a historical and a current dataset; a small overlap is removed by complaint number.</li>
+      <li><strong>Not every city publishes rodent complaints.</strong> Some large cities (Boston, Los Angeles, San Francisco, Seattle) have moved off bulk-download portals or do not expose a rodent category in their 311 export, so they are not included yet.</li>
+    </ul>
+
+    <h3>How the data is collected</h3>
+    <p>An open-source pipeline (<code>pipeline/fetch.mjs</code>) queries each city's open-data API for rodent-related complaint types, maps each record to the standardized schema, and writes one CSV per city per year. A scheduled GitHub Action re-runs the pipeline so the map stays current. The consolidated dataset, pipeline, and this site are all in the <a href="https://github.com/Precido2/311ratcompliant" target="_blank" rel="noopener">GitHub repository</a>.</p>
+
+    <h3>Data license</h3>
+    <p>Each record belongs to the city that published it; most of these datasets are released under open licenses (commonly CC BY 4.0 or a public-domain dedication). Check the source link for a city's terms before redistribution.</p>
+  </div>
+</section>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
