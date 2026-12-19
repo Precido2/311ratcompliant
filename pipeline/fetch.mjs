@@ -35,10 +35,12 @@ function jinaSlot() {
     pumpJina();
   });
 }
+const JINA_SLOTS = Number(process.env.JINA_SLOTS || 2);   // jina free tier ≈ 20 req/min
+const JINA_SPACING_MS = Number(process.env.JINA_SPACING_MS || 3000);
 function pumpJina() {
-  if (jinaActive >= 3 || !jinaQueue.length) return;
+  if (jinaActive >= JINA_SLOTS || !jinaQueue.length) return;
   const since = Date.now() - lastJinaStart;
-  if (since < 1500) return setTimeout(pumpJina, 1500 - since);
+  if (since < JINA_SPACING_MS) return setTimeout(pumpJina, JINA_SPACING_MS - since);
   jinaActive++;
   lastJinaStart = Date.now();
   jinaQueue.shift()();
@@ -231,7 +233,10 @@ async function fetchArcgis(city, st, onRows) {
       st.count = (st.count || 0) + feats.length;
       st.updated = new Date().toISOString();
       saveState();
-      if (feats.length < 2000) break;
+      // Servers cap pages below the requested 2000 (DC caps at 1000) and signal
+      // more data with exceededTransferLimit — only stop when the page is short
+      // AND the server says there is nothing more.
+      if (feats.length < 2000 && !j.exceededTransferLimit) break;
     }
     doneLayers.add(L.label);
     st.completedLayers = [...doneLayers];

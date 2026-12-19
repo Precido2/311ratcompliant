@@ -155,7 +155,7 @@ export const CITIES = [
     services: [
       {
         url: 'https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/ServiceRequests/FeatureServer',
-        layerName: /^311 City Service Requests in (\d{4})$/,
+        layerName: /^All Service Requests - (\d{4})$/,
       },
     ],
     where: "SERVICECODEDESCRIPTION LIKE '%Rodent%'",
