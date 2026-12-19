@@ -1,0 +1,6 @@
+node_modules/
+data/raw/
+data/state.json
+.deploy_token
+*.log
+.DS_Store

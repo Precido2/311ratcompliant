@@ -1,0 +1,204 @@
+{
+ "generated_at": "2026-12-19T20:51:37.158Z",
+ "standardized_types": [
+  {
+   "key": "rat_sighting",
+   "label": "Rat sighting (resident report)"
+  },
+  {
+   "key": "rodent_control_request",
+   "label": "Rodent control request (baiting/inspection/treatment)"
+  },
+  {
+   "key": "rodent_proactive_baiting",
+   "label": "Proactive baiting (city-initiated, not a complaint)"
+  },
+  {
+   "key": "rodent_infestation",
+   "label": "Infestation reported at property"
+  },
+  {
+   "key": "other_rodent",
+   "label": "Other rodent-related"
+  }
+ ],
+ "cities": [
+  {
+   "id": "chicago_hist",
+   "name": "Chicago",
+   "state": "IL",
+   "population": 2660000,
+   "dataset_name": "311 Service Requests - Rodent Baiting - Historical + 311 Service Requests",
+   "source_url": "https://data.cityofchicago.org/service-requests/311-Service-Requests-Rodent-Baiting-Historical/97t6-zrhs",
+   "sources": [
+    {
+     "dataset_name": "311 Service Requests - Rodent Baiting - Historical",
+     "source_url": "https://data.cityofchicago.org/service-requests/311-Service-Requests-Rodent-Baiting-Historical/97t6-zrhs"
+    },
+    {
+     "dataset_name": "311 Service Requests",
+     "source_url": "https://data.cityofchicago.org/Service-Requests/311-Service-Requests/v6vf-nfxy"
+    }
+   ],
+   "platform": "Socrata",
+   "count": 287648,
+   "geolocated": 287626,
+   "missing_coords": 22,
+   "proactive_count": 0,
+   "min_date": "2006-07-27",
+   "max_date": "2018-04-24",
+   "bbox": [
+    -87.9199997040096,
+    41.64534230142669,
+    -87.52454291026628,
+    42.022537368525384
+   ],
+   "years": {
+    "2006": 1,
+    "2010": 188,
+    "2011": 34330,
+    "2012": 41532,
+    "2013": 33736,
+    "2014": 32799,
+    "2015": 36391,
+    "2016": 49972,
+    "2017": 50880,
+    "2018": 7819
+   },
+   "proactive_years": {},
+   "types": {
+    "rodent_control_request": 287648
+   }
+  },
+  {
+   "id": "baltimore",
+   "name": "Baltimore",
+   "state": "MD",
+   "population": 570000,
+   "dataset_name": "",
+   "source_url": "",
+   "sources": [
+    {
+     "dataset_name": "",
+     "source_url": ""
+    }
+   ],
+   "platform": "ArcGIS",
+   "count": 3509,
+   "geolocated": 3509,
+   "missing_coords": 0,
+   "proactive_count": 92491,
+   "min_date": "2022-01-01",
+   "max_date": "2022-08-29",
+   "bbox": [
+    -76.71128752999994,
+    39.221258230000046,
+    -76.52973697999994,
+    39.37199576000006
+   ],
+   "years": {
+    "2022": 3509
+   },
+   "proactive_years": {
+    "2022": 92491
+   },
+   "types": {
+    "rodent_control_request": 3509
+   }
+  },
+  {
+   "id": "philadelphia",
+   "name": "Philadelphia",
+   "state": "PA",
+   "population": 1550000,
+   "dataset_name": "Philly311 Service Requests (public_cases_fc)",
+   "source_url": "https://opendataphilly.org/datasets/philadelphia-311-service-requests/",
+   "sources": [
+    {
+     "dataset_name": "Philly311 Service Requests (public_cases_fc)",
+     "source_url": "https://opendataphilly.org/datasets/philadelphia-311-service-requests/"
+    }
+   ],
+   "platform": "Carto",
+   "count": 3258,
+   "geolocated": 3200,
+   "missing_coords": 58,
+   "proactive_count": 0,
+   "min_date": "2014-01-02",
+   "max_date": "2020-03-16",
+   "bbox": [
+    -75.27112119,
+    39.89412241,
+    -74.96436063,
+    40.13082744
+   ],
+   "years": {
+    "2014": 518,
+    "2016": 840,
+    "2017": 818,
+    "2018": 547,
+    "2019": 466,
+    "2020": 69
+   },
+   "proactive_years": {},
+   "types": {
+    "rodent_infestation": 3258
+   }
+  },
+  {
+   "id": "pittsburgh",
+   "name": "Pittsburgh",
+   "state": "PA",
+   "population": 300000,
+   "dataset_name": "Pittsburgh 311 Data",
+   "source_url": "https://data.wprdc.org/dataset/pittsburgh-311-data",
+   "sources": [
+    {
+     "dataset_name": "Pittsburgh 311 Data",
+     "source_url": "https://data.wprdc.org/dataset/pittsburgh-311-data"
+    }
+   ],
+   "platform": "CKAN",
+   "count": 8496,
+   "geolocated": 8415,
+   "missing_coords": 81,
+   "proactive_count": 0,
+   "min_date": "2015-04-30",
+   "max_date": "2026-12-18",
+   "bbox": [
+    -80.08,
+    40.34,
+    -79.87,
+    40.5
+   ],
+   "years": {
+    "2015": 401,
+    "2016": 756,
+    "2017": 985,
+    "2018": 902,
+    "2019": 835,
+    "2020": 747,
+    "2021": 756,
+    "2022": 749,
+    "2023": 706,
+    "2024": 563,
+    "2025": 534,
+    "2026": 562
+   },
+   "proactive_years": {},
+   "types": {
+    "rodent_control_request": 8496
+   }
+  }
+ ],
+ "totals": {
+  "complaints": 302911,
+  "geolocated": 302750,
+  "missing_coords": 161,
+  "proactive": 92491,
+  "by_type": {
+   "rodent_control_request": 299653,
+   "rodent_infestation": 3258
+  }
+ }
+}

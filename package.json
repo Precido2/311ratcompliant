@@ -1,0 +1,17 @@
+{
+  "name": "ratmap-311",
+  "version": "1.0.0",
+  "description": "National 311 rat complaint map — consolidates municipal 311 rodent complaints across US cities",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "fetch": "node pipeline/fetch.mjs",
+    "build": "node pipeline/build.mjs",
+    "all": "node pipeline/fetch.mjs && node pipeline/build.mjs",
+    "serve": "node scripts/serve.mjs"
+  },
+  "dependencies": {
+    "isomorphic-git": "^1.45.14"
+  }
+}
