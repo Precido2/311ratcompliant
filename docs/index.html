@@ -17,17 +17,13 @@
 
   <aside id="panel" aria-label="Filters and summary">
     <header class="brand">
-      <svg class="rat-mark" viewBox="0 0 44 32" aria-hidden="true">
-        <path d="M3 21.5c-.4-6.6 5.6-12 13.4-12 4.6 0 7.8 1.6 9.6 4.2l5.2-.4c1.8 0 3.4.8 4.4 2.2l4.9 1.3c.8.2.9 1.3.1 1.7l-3.3 1.6c-1 3.9-5.4 6.9-11.6 7.1-6.3.2-15.1-.2-19.1-2.3-2.2-1.1-3.4-2-3.6-3.4z" fill="currentColor"/>
-        <circle cx="30.6" cy="17.2" r="1.35" fill="var(--ink)"/>
-        <path d="M14 10.2c.4-2.6 2.5-4.4 4.7-4.1 2 .2 3.3 1.9 3 3.9" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
-        <path d="M3.4 21c-2.2.6-3 2.9-1.6 4.6 1 1.2 2.6 1.2 3.6.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
-      </svg>
+      <div class="rat-mark" id="brand-rat" aria-hidden="true"></div>
       <div>
         <h1>Ratline</h1>
         <p class="tagline">311 rat complaints across U.S. cities, mapped.</p>
       </div>
     </header>
+    <div class="scurry" id="scurry" aria-hidden="true"></div>
 
     <section class="stats" aria-live="polite" aria-atomic="true">
       <div class="stat-main">
@@ -39,8 +35,9 @@
         <span id="stat-cities">—</span>
       </div>
       <p id="insight" class="insight" aria-live="polite"></p>
-      <div id="loading" class="loading" hidden><span class="spinner" aria-hidden="true"></span><span id="loading-text">Loading…</span></div>
+      <div id="loading" class="loading" hidden><span class="load-rat" id="load-rat" aria-hidden="true"></span><span id="loading-text">Loading…</span></div>
     </section>
+    <div class="trail" id="trail" aria-hidden="true"></div>
 
     <section class="group" aria-labelledby="h-style">
       <h2 id="h-style">Map style</h2>
@@ -118,6 +115,23 @@
     </section>
 
     <footer class="panel-foot">
+      <div class="peeker" aria-hidden="true">
+        <svg viewBox="0 0 70 40">
+          <defs><clipPath id="pk-clip"><rect x="0" y="0" width="70" height="35"/></clipPath></defs>
+          <g clip-path="url(#pk-clip)">
+            <g class="pk-rat">
+              <circle class="pk-ear" cx="19" cy="22" r="8"/><circle class="pk-ear-in" cx="19" cy="22" r="4.8"/>
+              <circle class="pk-ear" cx="51" cy="22" r="8"/><circle class="pk-ear-in" cx="51" cy="22" r="4.8"/>
+              <ellipse class="pk-head" cx="35" cy="34" rx="19" ry="15"/>
+              <circle class="pk-eye" cx="28.5" cy="29.5" r="2"/><circle class="pk-eye" cx="41.5" cy="29.5" r="2"/>
+              <ellipse class="pk-nose" cx="35" cy="35" rx="2.6" ry="1.9"/>
+              <path class="pk-whisk" d="M30 35 L18 32 M30 36.2 L17 38 M40 35 L52 32 M40 36.2 L53 38"/>
+            </g>
+          </g>
+          <ellipse class="pk-hole" cx="35" cy="36" rx="26" ry="4.2"/>
+          <ellipse class="pk-paw" cx="26" cy="35" rx="3.6" ry="2.2"/><ellipse class="pk-paw" cx="44" cy="35" rx="3.6" ry="2.2"/>
+        </svg>
+      </div>
       <button type="button" class="link-btn" id="open-about">Coverage &amp; limitations</button>
       <a class="link-btn" href="https://github.com/Precido2/311ratcompliant" target="_blank" rel="noopener">Source code</a>
     </footer>
@@ -125,8 +139,33 @@
 
   <main id="map-wrap">
     <div id="map" role="application" aria-label="Interactive map of rat complaints"></div>
+    <nav class="map-jump" id="map-jump" aria-label="Jump to a city"></nav>
     <div class="map-legend" id="map-legend">
       <div id="legend-body"></div>
+    </div>
+
+    <section class="howto" id="howto" hidden aria-labelledby="howto-title">
+      <button type="button" class="howto-x" id="howto-x" aria-label="Close">×</button>
+      <h3 id="howto-title">How to read this map</h3>
+      <ol>
+        <li><span class="hw hw-glow" aria-hidden="true"></span><div><b>Bright glow</b> means lots of complaints close together.</div></li>
+        <li><span class="hw hw-badge" aria-hidden="true">1</span><div><b>Numbered badges</b> are the busiest spots in view. Click one to zoom in.</div></li>
+        <li><span class="hw hw-play" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z"/></svg></span><div><b>Press play</b> to watch complaints appear over time.</div></li>
+      </ol>
+      <p class="howto-note">A dot is a complaint, not a rat. Busy areas often just mean more people report. The little rats are decoration, not real rat movement.</p>
+      <button type="button" class="primary-btn small" id="howto-ok">Got it</button>
+    </section>
+
+    <div class="timelapse" id="timelapse" hidden role="group" aria-label="Timelapse player">
+      <button type="button" class="tl-btn" id="tl-play" aria-label="Play timelapse" title="Watch complaints appear over time"></button>
+      <div class="tl-mid">
+        <input type="range" id="tl-range" min="0" max="1000" value="0" aria-label="Timelapse position">
+        <div class="tl-info"><span id="tl-date">Watch it over time</span><span id="tl-count"></span></div>
+      </div>
+      <select id="tl-speed" class="tl-speed" aria-label="Playback speed">
+        <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+      <button type="button" class="tl-x" id="tl-exit" hidden title="Go back to the whole date range">Show all</button>
     </div>
     <div class="map-toast" id="map-toast" hidden></div>
   </main>

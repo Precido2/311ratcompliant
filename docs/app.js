@@ -20,6 +20,10 @@ const TYPE_COLORS = {
 const typeColor = k => TYPE_COLORS[k] || '#f2a13c';
 const DAY = 86400000;
 const PROACTIVE_TYPE = 'rodent_proactive_baiting';
+const TAU = Math.PI * 2;
+const REDUCED = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const lsGet = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode: ignore */ } };
 
 const $ = s => document.querySelector(s);
 const fmt = n => Number(n).toLocaleString('en-US');
@@ -50,6 +54,9 @@ const state = {
 let manifest = null;
 let cityById = new Map();
 let globalMin = '', globalMax = '';
+// timelapse: while active, only complaints dated inside [lo, hi] (UTC day numbers) are drawn
+const tl = { active: false, playing: false, pos: 0, win: 30, lo: 0, hi: 0, max: 0, raf: 0, last: 0, count: 0 };
+let hotLayer = null, hubLayer = null;
 
 // ---------- chunk cache ----------
 // chunk: { key, n, id[], day:Int32Array, type:Uint8Array, orig:Uint16Array, detail:Uint16Array, lat:Float32Array, lon:Float32Array, geo:Uint8Array }
@@ -144,7 +151,7 @@ function boxBlur(src, w, h, r) {
 
 // ---------- map ----------
 let map, canvasLayer;
-const view = { lons: new Float32Array(0), mercYs: new Float32Array(0), chunkRef: [], rowRef: new Int32Array(0), n: 0 };
+const view = { lons: new Float32Array(0), mercYs: new Float32Array(0), dayAt: new Int32Array(0), chunkRef: [], rowRef: new Int32Array(0), n: 0 };
 let viewAll = null; // last built view (all matching rows, including non-geo)
 
 const mercY = lat => { const φ = lat * Math.PI / 180; return (1 - Math.log(Math.tan(Math.PI / 4 + φ / 2)) / Math.PI) / 2; };
@@ -165,29 +172,45 @@ function initMap() {
     maxZoom: 19, minZoom: 3, pane: 'basemap-labels',
   }).addTo(map);
 
+  hotLayer = L.layerGroup().addTo(map);
+  hubLayer = L.layerGroup().addTo(map);
+  map.on('zoomend', renderHubs);
+  map.on('click', e => { pawStamp(e.containerPoint); if (!$('#howto').hidden) showHowto(false); });
+
   const DotLayer = L.Layer.extend({
     onAdd() {
+      const pane = map.getPanes().overlayPane;
       this._canvas = L.DomUtil.create('canvas', 'leaflet-layer');
       this._canvas.style.pointerEvents = 'none';
-      map.getPanes().overlayPane.appendChild(this._canvas);
+      this._fx = L.DomUtil.create('canvas', 'leaflet-layer fx-layer');   // scurrying rats live here
+      this._fx.style.pointerEvents = 'none';
+      pane.appendChild(this._canvas);
+      pane.appendChild(this._fx);
+      fx.ctx = this._fx.getContext('2d');
       map.on('moveend zoomend resize', this._reset, this);
       map.on('click', this._click, this);
       this._reset();
+      fxStart();
     },
     onRemove() {
       map.off('moveend zoomend resize', this._reset, this);
       map.off('click', this._click, this);
+      fxStop();
       L.DomUtil.remove(this._canvas);
+      L.DomUtil.remove(this._fx);
     },
     _reset() {
       const size = map.getSize();
       const topLeft = map.containerPointToLayerPoint([0, 0]);
-      L.DomUtil.setPosition(this._canvas, topLeft);
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this._canvas.width = Math.round(size.x * dpr);
-      this._canvas.height = Math.round(size.y * dpr);
-      this._canvas.style.width = size.x + 'px';
-      this._canvas.style.height = size.y + 'px';
+      for (const cv of [this._canvas, this._fx]) {
+        L.DomUtil.setPosition(cv, topLeft);
+        cv.width = Math.round(size.x * dpr);
+        cv.height = Math.round(size.y * dpr);
+        cv.style.width = size.x + 'px';
+        cv.style.height = size.y + 'px';
+      }
+      fx.w = size.x; fx.h = size.y; fx.dpr = dpr;
       this._dpr = dpr;
       this._draw();
     },
@@ -196,29 +219,40 @@ function initMap() {
       const dpr = this._dpr, w = this._canvas.width, h = this._canvas.height;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.clearRect(0, 0, w, h);
-      const { lons, mercYs, typeAt, n } = view;
-      if (!n) return;
+      const { lons, mercYs, typeAt, dayAt, n } = view;
       const zoom = map.getZoom();
+      this._fx.style.opacity = zoom >= 16 ? '0' : '1';
+      if (!n) { this._setSpots([]); tl.count = 0; return; }
       const world = 256 * Math.pow(2, zoom);
       const origin = map.getPixelOrigin();
       const ox = origin.x, oy = origin.y;
-      if (state.mode === 'heat') {
-        // density grid -> blur -> colour ramp scaled to what is in view, so hot spots stay readable at any zoom
-        const cell = Math.max(2, Math.round(3 * dpr));
+      const windowed = tl.active, wlo = tl.lo, whi = tl.hi;
+      const heat = state.mode === 'heat';
+      let inWin = 0;
+
+      // density grid -> blur. Drives the heat map and, in either mode, the "busiest spots" badges.
+      if (heat || (!windowed && zoom <= 15)) {
+        const cellCss = heat ? 3 : 6;
+        const cell = Math.max(2, Math.round(cellCss * dpr));
         const gw = Math.ceil(w / cell), gh = Math.ceil(h / cell);
         let g = new Float32Array(gw * gh);
         for (let i = 0; i < n; i++) {
+          if (windowed) { const d = dayAt[i]; if (d < wlo || d > whi) continue; inWin++; }
           const gx = ((lons[i] * world - ox) * dpr / cell) | 0;
           if (gx < 0 || gx >= gw) continue;
           const gy = ((mercYs[i] * world - oy) * dpr / cell) | 0;
           if (gy < 0 || gy >= gh) continue;
           g[gy * gw + gx]++;
         }
-        const br = zoom <= 6 ? 2 : zoom <= 9 ? 3 : zoom <= 11 ? 4 : 5;
+        const brPx = zoom <= 6 ? 6 : zoom <= 9 ? 9 : zoom <= 11 ? 12 : 15;
+        const br = Math.max(1, Math.round(brPx / cellCss));
         for (let k = 0; k < 3; k++) g = boxBlur(g, gw, gh, br);
         let max = 0;
         for (let i = 0; i < g.length; i++) if (g[i] > max) max = g[i];
-        if (max > 0) {
+        const rawMax = max;
+        // during playback keep the colour scale steady so the glow doesn't flicker frame to frame
+        if (windowed) { tl.max = Math.max(max, tl.max * 0.93); max = tl.max; }
+        if (heat && max > 0) {
           const img = new ImageData(gw, gh), px = img.data, lm = Math.log1p(max);
           for (let i = 0; i < g.length; i++) {
             const t = g[i] > max * 0.004 ? Math.log1p(g[i]) / lm : 0;
@@ -230,8 +264,17 @@ function initMap() {
           c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
           c.drawImage(tmp, 0, 0, gw * cell, gh * cell);
         }
-      } else {
-        // one colored mark per complaint, colored by standardized type
+        if (!windowed) {
+          this._setSpots(zoom <= 15 && rawMax > 0
+            ? findHotspots(g, gw, gh, cell / dpr, rawMax, { lons, mercYs, n, world, ox, oy })
+            : []);
+        }
+      } else if (!windowed) {
+        this._setSpots([]);
+      }
+
+      if (!heat) {
+        // one coloured mark per complaint, coloured by standardized type
         const r = (zoom <= 7 ? 1.5 : zoom <= 10 ? 1.7 : zoom <= 11 ? 2.4 : 4) * dpr;
         const round = zoom >= 12;
         for (let t = 0; t < typeKeys.length; t++) {
@@ -240,6 +283,7 @@ function initMap() {
           if (round) c.beginPath();
           for (let i = 0; i < n; i++) {
             if (typeAt[i] !== t) continue;
+            if (windowed) { const d = dayAt[i]; if (d < wlo || d > whi) continue; inWin++; }
             const sx = (lons[i] * world - ox) * dpr;
             if (sx < -r || sx > w + r) continue;
             const sy = (mercYs[i] * world - oy) * dpr;
@@ -251,8 +295,16 @@ function initMap() {
         }
         c.globalAlpha = 1;
       }
+      if (windowed) tl.count = inWin;
       // keep screen-space cache for hit-testing
       this._hit = { world, ox, oy, dpr };
+    },
+    _setSpots(spots) {
+      const z = map.getZoom();
+      const sigPos = spots.map(s => Math.round(s.x / 8) + ',' + Math.round(s.y / 8)).join('|') + '@' + z;
+      const sigAll = sigPos + '#' + spots.map(s => s.count).join(',');
+      if (sigAll !== this._sigAll) { this._sigAll = sigAll; syncHotspots(spots); }
+      if (sigPos !== this._sigPos) { this._sigPos = sigPos; fxSpawn(spots); }
     },
     _click(e) {
       if (!this._hit || !view.n) return;
@@ -261,39 +313,345 @@ function initMap() {
       // canvas pixel coordinates = container point × dpr (canvas is anchored at the container's top-left)
       const cx = cp.x * dpr, cy = cp.y * dpr;
       let best = -1, bestD = (11 * dpr) * (11 * dpr);
-      const { lons, mercYs, n } = view;
+      const { lons, mercYs, dayAt, n } = view;
       for (let i = 0; i < n; i++) {
         const sx = (lons[i] * world - ox) * dpr;
         if (sx < cx - 12 * dpr || sx > cx + 12 * dpr) continue;
         const sy = (mercYs[i] * world - oy) * dpr;
         if (sy < cy - 12 * dpr || sy > cy + 12 * dpr) continue;
+        if (tl.active) { const d = dayAt[i]; if (d < tl.lo || d > tl.hi) continue; }
         const dx = sx - cx, dy = sy - cy, d = dx * dx + dy * dy;
         if (d < bestD) { bestD = d; best = i; }
       }
       if (best < 0) return;
       const ch = view.chunkRef[view.chunkAt[best]];
       const ri = view.rowAt[best];
-      openPopup(ch, ri);
+      openPopup(ch, ri, best);
     },
   });
   canvasLayer = new DotLayer();
   canvasLayer.addTo(map);
 }
 
-function openPopup(ch, ri) {
+// ---------- rat art (inline SVG so CSS can animate legs, tail, ears and whiskers) ----------
+function ratSvg(cls = '') {
+  return `<svg class="rat ${cls}" viewBox="-24 0 72 32" aria-hidden="true" focusable="false"><g class="r-all">
+    <path class="r-tail" d="M4.2 21.4C-1 23.2-3 17-9 18.6S-16 25.4-23 20.4"/>
+    <rect class="r-leg r-leg-b r-far" x="8" y="23.5" width="3.1" height="7.6" rx="1.55"/>
+    <rect class="r-leg r-leg-a r-far" x="31" y="23.5" width="3.1" height="7.6" rx="1.55"/>
+    <path class="r-body" d="M3 21.5c-.4-6.6 5.6-12 13.4-12 4.6 0 7.8 1.6 9.6 4.2l5.2-.4c1.8 0 3.4.8 4.4 2.2l4.9 1.3c.8.2.9 1.3.1 1.7l-3.3 1.6c-1 3.9-5.4 6.9-11.6 7.1-6.3.2-15.1-.2-19.1-2.3-2.2-1.1-3.4-2-3.6-3.4z"/>
+    <rect class="r-leg r-leg-a" x="12.4" y="23.5" width="3.3" height="7.8" rx="1.65"/>
+    <rect class="r-leg r-leg-b" x="35" y="23.5" width="3.3" height="7.8" rx="1.65"/>
+    <g class="r-ear-g"><circle class="r-ear" cx="19.2" cy="9.4" r="4.3"/><circle class="r-ear-in" cx="19.5" cy="9.7" r="2.5"/></g>
+    <circle class="r-eye" cx="31.4" cy="17.1" r="1.3"/><circle class="r-glint" cx="31.8" cy="16.7" r=".4"/>
+    <circle class="r-nose" cx="41.6" cy="18.5" r="1.15"/>
+    <g class="r-whisk"><path d="M38.4 19.4L47 17M38.6 20.1L47.4 20.3M38.2 20.8L46 23.6"/></g>
+  </g></svg>`;
+}
+const PAW_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="16.2" rx="5.2" ry="4.4"/><ellipse cx="5.2" cy="10.4" rx="2.2" ry="2.9" transform="rotate(-18 5.2 10.4)"/><ellipse cx="9.6" cy="5.8" rx="2.2" ry="3" transform="rotate(-6 9.6 5.8)"/><ellipse cx="14.6" cy="5.8" rx="2.2" ry="3" transform="rotate(6 14.6 5.8)"/><ellipse cx="18.9" cy="10.4" rx="2.2" ry="2.9" transform="rotate(18 18.9 10.4)"/></svg>';
+
+function pawStamp(pt) {
+  if (REDUCED || !map) return;
+  const el = document.createElement('div');
+  el.className = 'paw-stamp';
+  el.style.left = pt.x + 'px'; el.style.top = pt.y + 'px';
+  el.style.setProperty('--r', (Math.random() * 60 - 30).toFixed(0) + 'deg');
+  el.innerHTML = PAW_SVG;
+  map.getContainer().appendChild(el);
+  setTimeout(() => el.remove(), 1200);
+}
+
+// header rat, gutter lane, paw-print trail, loader rat
+function initDecor() {
+  const logo = $('#brand-rat'); if (logo) logo.innerHTML = ratSvg('idle');
+  const lr = $('#load-rat'); if (lr) lr.innerHTML = ratSvg('run');
+  const lane = $('#scurry');
+  if (lane) {
+    const cfg = [
+      { rtl: 0, dur: 11, delay: -3, s: 0.9 }, { rtl: 1, dur: 15, delay: -10, s: 0.7 },
+      { rtl: 0, dur: 20, delay: -15, s: 0.6 }, { rtl: 1, dur: 9, delay: -4, s: 1 },
+    ];
+    lane.innerHTML = cfg.map(c => `<div class="runner ${c.rtl ? 'rtl' : ''}" style="--dur:${c.dur}s;--delay:${c.delay}s;--s:${c.s}">${ratSvg('run')}</div>`).join('');
+  }
+  const trail = $('#trail');
+  if (trail) trail.innerHTML = Array.from({ length: 15 }, (_, i) => `<span style="--i:${i};--off:${i % 2 ? '4px' : '-4px'}">${PAW_SVG}</span>`).join('');
+}
+
+// ---------- busiest spots: local peaks of the density grid, ranked by how many complaints sit under them ----------
+function findHotspots(g, gw, gh, cellCss, max, ctx) {
+  const thr = max * 0.18, cand = [];
+  for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) {
+    const i = y * gw + x, v = g[i];
+    if (v >= thr && v >= g[i - 1] && v >= g[i + 1] && v >= g[i - gw] && v >= g[i + gw]) cand.push(i);
+  }
+  cand.sort((a, b) => g[b] - g[a]);
+  const picks = [], minD2 = 78 * 78;
+  for (const i of cand) {
+    const x = ((i % gw) + 0.5) * cellCss, y = (((i / gw) | 0) + 0.5) * cellCss;
+    let ok = true;
+    for (const p of picks) { const dx = p.x - x, dy = p.y - y; if (dx * dx + dy * dy < minD2) { ok = false; break; } }
+    if (!ok) continue;
+    picks.push({ x, y, count: 0 });
+    if (picks.length >= 6) break;
+  }
+  if (!picks.length) return [];
+  // count the real complaints within 40 px of each peak
+  const { lons, mercYs, n, world, ox, oy } = ctx, r2 = 40 * 40;
+  const wCss = fx.w + 50, hCss = fx.h + 50;
+  for (let i = 0; i < n; i++) {
+    const sx = lons[i] * world - ox; if (sx < -50 || sx > wCss) continue;
+    const sy = mercYs[i] * world - oy; if (sy < -50 || sy > hCss) continue;
+    for (const p of picks) { const dx = sx - p.x, dy = sy - p.y; if (dx * dx + dy * dy < r2) { p.count++; break; } }
+  }
+  const spots = picks.filter(p => p.count >= 12).sort((a, b) => b.count - a.count);
+  const top = spots.length ? spots[0].count : 1;
+  spots.forEach((p, k) => {
+    p.rank = k + 1; p.strength = p.count / top;
+    p.latlng = map.containerPointToLatLng([p.x, p.y]);
+    const c = cityAt(p.latlng.lat, p.latlng.lng);
+    p.cityName = c ? c.name : '';
+  });
+  return spots;
+}
+function cityAt(lat, lon) {
+  for (const id of state.cities) {
+    const c = cityById.get(id);
+    if (c && c.bbox && lon >= c.bbox[0] && lon <= c.bbox[2] && lat >= c.bbox[1] && lat <= c.bbox[3]) return c;
+  }
+  return null;
+}
+function syncHotspots(spots) {
+  if (!hotLayer) return;
+  hotLayer.clearLayers();
+  const z = map.getZoom();
+  if (z < 9 || z > 15) return;     // city bubbles take over when zoomed out
+  for (const s of spots) {
+    const label = `<b>${esc(s.cityName || 'Busy spot')}</b> · ${fmt(s.count)} nearby`;
+    const icon = L.divIcon({
+      className: 'hot', iconSize: [0, 0],
+      html: `<div class="hot-badge ${s.rank <= 3 ? 'top' : ''}"><span class="hot-dot"><span class="hot-ring"></span><span class="hot-num">${s.rank}</span></span><span class="hot-label">${label}</span></div>`,
+    });
+    const m = L.marker(s.latlng, { icon, keyboard: true, riseOnHover: true, title: `Busy spot ${s.rank}: ${fmt(s.count)} complaints nearby. Click to zoom in.` });
+    m.on('click', () => map.flyTo(s.latlng, Math.min(map.getMaxZoom(), z + 2), { duration: 0.8 }));
+    hotLayer.addLayer(m);
+  }
+}
+
+// ---------- city bubbles for the zoomed-out view (nearby cities merge into one bubble) ----------
+function renderHubs() {
+  if (!hubLayer) return;
+  hubLayer.clearLayers();
+  const v = viewAll;
+  if (!v || !v.centroids || !map || map.getZoom() > 8) return;
+  const items = [];
+  for (const [cid, n] of v.cityCounts) {
+    const cen = v.centroids.get(cid);
+    if (!cen || !n) continue;
+    items.push({ cid, n, lat: cen[0], lon: cen[1], p: map.latLngToContainerPoint(cen) });
+  }
+  items.sort((a, b) => b.n - a.n);
+  const clusters = [];
+  for (const it of items) {
+    const cl = clusters.find(c => Math.hypot(c.p.x - it.p.x, c.p.y - it.p.y) < 84);
+    if (cl) cl.items.push(it); else clusters.push({ p: it.p, items: [it] });
+  }
+  if (!clusters.length) return;
+  for (const cl of clusters) {
+    cl.n = cl.items.reduce((a, i) => a + i.n, 0);
+    cl.lat = cl.items.reduce((a, i) => a + i.lat * i.n, 0) / cl.n;
+    cl.lon = cl.items.reduce((a, i) => a + i.lon * i.n, 0) / cl.n;
+  }
+  const maxN = Math.max(...clusters.map(c => c.n));
+  for (const cl of clusters) {
+    const d = Math.round(34 + 30 * Math.sqrt(cl.n / maxN));
+    const names = cl.items.map(i => cityById.get(i.cid).name);
+    const label = names.length === 1 ? names[0] : names.length === 2 ? `${names[0]} + ${names[1]}` : `${names[0]} +${names.length - 1} more`;
+    const icon = L.divIcon({
+      className: 'hub', iconSize: [0, 0],
+      html: `<div class="hub-b"><div class="hub-disc" style="--d:${d}px">${ratSvg('run')}</div><div class="hub-name">${esc(label)}<span>${fmt(cl.n)}</span></div></div>`,
+    });
+    const m = L.marker([cl.lat, cl.lon], { icon, keyboard: true, riseOnHover: true, title: `${names.join(', ')}: ${fmt(cl.n)} complaints. Click to zoom in.` });
+    m.on('click', () => fitToCities(cl.items.map(i => i.cid)));
+    hubLayer.addLayer(m);
+  }
+}
+
+// ---------- scurrying rats: a few per busy spot, darting and pausing to sniff ----------
+const fx = { rats: [], raf: 0, last: 0, ctx: null, w: 0, h: 0, dpr: 1 };
+function fxStart() {
+  if (REDUCED || fx.raf) return;
+  fx.last = performance.now();
+  fx.raf = requestAnimationFrame(fxFrame);
+}
+function fxStop() { cancelAnimationFrame(fx.raf); fx.raf = 0; fx.rats = []; }
+function fxSpawn(spots) {
+  const rats = [];
+  for (const s of spots) {
+    const k = s.strength > 0.66 ? 4 : s.strength > 0.35 ? 3 : 2;
+    const R = 24 + 30 * s.strength;
+    for (let j = 0; j < k && rats.length < 22; j++) {
+      const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * R;
+      rats.push({
+        cx: s.x, cy: s.y, R, x: s.x + Math.cos(a) * d, y: s.y + Math.sin(a) * d, tx: s.x, ty: s.y,
+        ang: Math.random() * TAU, speed: 55 + Math.random() * 60, phase: Math.random() * 6,
+        state: 'pause', t: Math.random() * 0.9, size: 0.8 + Math.random() * 0.3, seed: Math.random() * 10,
+      });
+    }
+  }
+  fx.rats = rats;
+  if (REDUCED) fxDraw(0);
+}
+function fxStep(r, dt) {
+  if (r.state === 'pause') {
+    r.t -= dt;
+    if (r.t <= 0) {
+      const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * r.R;
+      r.tx = r.cx + Math.cos(a) * d; r.ty = r.cy + Math.sin(a) * d; r.state = 'move';
+    }
+    return;
+  }
+  const dx = r.tx - r.x, dy = r.ty - r.y, dist = Math.hypot(dx, dy);
+  if (dist < 3) { r.state = 'pause'; r.t = 0.25 + Math.random() * 1.2; return; }
+  let da = Math.atan2(dy, dx) - r.ang;
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  r.ang += da * Math.min(1, dt * 9);
+  const sp = r.speed * Math.min(1, dist / 30 + 0.35);
+  const stepLen = Math.min(dist, sp * dt);
+  r.x += Math.cos(r.ang) * stepLen; r.y += Math.sin(r.ang) * stepLen;
+  r.phase += dt * sp * 0.28;
+}
+function fxFrame(now) {
+  fx.raf = requestAnimationFrame(fxFrame);
+  if (now - fx.last < 30 || document.hidden) return;
+  const dt = Math.min(0.06, (now - fx.last) / 1000);
+  fx.last = now;
+  for (const r of fx.rats) fxStep(r, dt);
+  fxDraw(now);
+}
+function fxDraw(now) {
+  const c = fx.ctx; if (!c) return;
+  c.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
+  c.clearRect(0, 0, fx.w, fx.h);
+  for (const r of fx.rats) drawRat(c, r, now / 1000);
+}
+// top-down rat, nose pointing along +x
+function drawRat(c, r, t) {
+  const moving = r.state === 'move';
+  const sw = moving ? Math.sin(r.phase * 2) : 0;
+  const sway = Math.sin(t * (moving ? 9 : 2.5) + r.seed);
+  c.save();
+  c.translate(r.x, r.y); c.rotate(r.ang); c.scale(r.size, r.size);
+  c.lineCap = 'round';
+  c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = 6; c.shadowOffsetY = 2;
+  c.strokeStyle = '#e9a5ab'; c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(-8, 0); c.bezierCurveTo(-13, 3.5 * sway, -17, -3.5 * sway, -24, 3 * sway); c.stroke();
+  c.shadowColor = 'transparent';
+  c.fillStyle = '#9d8f77';
+  for (const [x, side, ph] of [[4.5, -1, 1], [4.5, 1, -1], [-3.5, -1, -1], [-3.5, 1, 1]]) {
+    c.beginPath(); c.ellipse(x + sw * ph * 2.4, side * 4.4, 2, 1.1, 0, 0, TAU); c.fill();
+  }
+  c.fillStyle = '#d9ccb3';
+  c.beginPath(); c.ellipse(-0.5, 0, 8.8, 4.7, 0, 0, TAU); c.fill();
+  c.beginPath(); c.moveTo(5.5, -3.4); c.quadraticCurveTo(12, -3.6, 14.8, 0); c.quadraticCurveTo(12, 3.6, 5.5, 3.4); c.closePath(); c.fill();
+  for (const sd of [-1, 1]) {
+    c.fillStyle = '#b3a58b'; c.beginPath(); c.arc(6, sd * 3.5, 2.2, 0, TAU); c.fill();
+    c.fillStyle = '#e9a5ab'; c.beginPath(); c.arc(6, sd * 3.5, 1.2, 0, TAU); c.fill();
+  }
+  c.fillStyle = '#0d1210';
+  for (const sd of [-1, 1]) { c.beginPath(); c.arc(10, sd * 1.7, 0.65, 0, TAU); c.fill(); }
+  c.fillStyle = '#e9a5ab'; c.beginPath(); c.arc(14.6, 0, 0.9, 0, TAU); c.fill();
+  c.strokeStyle = 'rgba(235,225,205,.7)'; c.lineWidth = 0.4;
+  for (const sd of [-1, 1]) { c.beginPath(); c.moveTo(13, sd * 0.7); c.lineTo(17.5, sd * 3.2); c.moveTo(13.4, sd * 0.3); c.lineTo(18, sd * 1.1); c.stroke(); }
+  c.restore();
+}
+
+// ---------- timelapse ----------
+const PLAY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z"/></svg>';
+const fmtMD = day => new Date(day * DAY).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+function tlSetPos(p) {
+  const span = Math.max(1, state.toDay - state.fromDay);
+  tl.win = Math.max(14, Math.min(1000, Math.round(span / 12)));     // window = 1/12 of the range
+  const hiMin = Math.min(state.toDay, state.fromDay + tl.win - 1);
+  tl.pos = Math.max(0, Math.min(1, p));
+  tl.hi = Math.round(hiMin + (state.toDay - hiMin) * tl.pos);
+  tl.lo = Math.max(state.fromDay, tl.hi - tl.win + 1);
+}
+function tlUI() {
+  const playBtn = $('#tl-play');
+  playBtn.innerHTML = tl.playing ? PAUSE_ICON : PLAY_ICON;
+  playBtn.setAttribute('aria-label', tl.playing ? 'Pause timelapse' : 'Play timelapse');
+  $('#tl-exit').hidden = !tl.active;
+  $('#map-wrap').classList.toggle('tl-on', tl.active);
+  if (tl.active) {
+    $('#tl-date').textContent = `${fmtMD(tl.lo)} – ${fmtMD(tl.hi)}`;
+    $('#tl-count').textContent = `${fmt(tl.count)} complaint${tl.count === 1 ? '' : 's'} in this window`;
+    $('#tl-range').value = Math.round(tl.pos * 1000);
+  } else {
+    $('#tl-date').textContent = 'Watch it over time';
+    $('#tl-count').textContent = '';
+    $('#tl-range').value = 0;
+  }
+}
+function tlApply() { canvasLayer && canvasLayer._draw(); tlUI(); }
+function tlStart() {
+  if (state.toDay <= state.fromDay) { toast('Pick a longer date range to play a timelapse.'); return; }
+  if (!tl.active || tl.pos >= 0.999) { tl.max = 0; tlSetPos(0); }
+  tl.active = true; tl.playing = true; tl.last = 0;
+  map.closePopup(); showHowto(false);
+  tlApply();
+  cancelAnimationFrame(tl.raf); tl.raf = requestAnimationFrame(tlTick);
+}
+function tlPause() { tl.playing = false; cancelAnimationFrame(tl.raf); tlUI(); }
+function tlExit() {
+  tl.playing = false; tl.active = false; tl.max = 0;
+  cancelAnimationFrame(tl.raf);
+  canvasLayer && canvasLayer._draw();
+  tlUI();
+}
+function tlTick(now) {
+  if (!tl.playing) return;
+  tl.raf = requestAnimationFrame(tlTick);
+  if (now - tl.last < 120) return;                // each frame redraws the whole density grid
+  tl.last = now;
+  tl.pos += (+$('#tl-speed').value) / 140;
+  if (tl.pos >= 1) { tlSetPos(1); tlApply(); tlPause(); return; }
+  tlSetPos(tl.pos); tlApply();
+}
+function nearbyCount(idx, lat, meters) {
+  const { lons, mercYs, dayAt, n } = view;
+  const rN = meters / (40075016.686 * Math.cos(lat * Math.PI / 180));
+  const r2 = rN * rN, x0 = lons[idx], y0 = mercYs[idx];
+  let c = 0;
+  for (let i = 0; i < n; i++) {
+    const dx = lons[i] - x0; if (dx > rN || dx < -rN) continue;
+    const dy = mercYs[i] - y0; if (dy > rN || dy < -rN) continue;
+    if (dx * dx + dy * dy > r2) continue;
+    if (tl.active) { const d = dayAt[i]; if (d < tl.lo || d > tl.hi) continue; }
+    c++;
+  }
+  return Math.max(0, c - 1);
+}
+
+function openPopup(ch, ri, vi = -1) {
   const city = cityById.get(ch.key.split('/')[0]);
   const lat = ch.lat[ri], lon = ch.lon[ri];
   const tKey = typeIndexKey(ch.type[ri]);
   const orig = intern.list[ch.orig[ri]] || '—';
   const detail = intern.list[ch.detail[ri]] || '';
   const source = (city.sources && city.sources[ch.src[ri]]) || city.sources?.[0] || { dataset_name: city.dataset_name };
+  const near = vi >= 0 ? nearbyCount(vi, lat, 250) : 0;
+  const nearHtml = near > 0
+    ? `<div class="pop-near">${fmt(near)} more complaint${near === 1 ? '' : 's'} within 250 m</div>`
+    : `<div class="pop-meta" style="margin-top:8px;color:var(--faint)">No other complaints within 250 m</div>`;
   const html = `
-    <div class="pop-title"><span class="pop-dot" style="background:${typeColor(tKey)}"></span>${esc(SHORT_TYPE[tKey] || tKey)}</div>
-    <div class="pop-meta"><b>${esc(city.name)}, ${esc(city.state)}</b> · ${dayToYmd(ch.day[ri])}<br>
-    Original label: ${esc(orig)}${detail ? ' — ' + esc(detail) : ''}<br>
-    ${lat.toFixed(5)}, ${lon.toFixed(5)}</div>
-    <div class="pop-id">ID ${esc(ch.id[ri])} · ${esc(source.dataset_name)}</div>`;
-  L.popup({ maxWidth: 300, offset: [0, -2] }).setLatLng([lat, lon]).setContent(html).openOn(map);
+    <div class="pop-head"><div class="pop-rat">${ratSvg('')}</div>
+      <div><div class="pop-title"><span class="pop-dot" style="background:${typeColor(tKey)}"></span>${esc(SHORT_TYPE[tKey] || tKey)}</div>
+      <div class="pop-sub"><b>${esc(city.name)}, ${esc(city.state)}</b> · ${dayToYmd(ch.day[ri])}</div></div></div>
+    <div class="pop-meta pop-sub">Original label: ${esc(orig)}${detail ? ' — ' + esc(detail) : ''}</div>
+    ${nearHtml}
+    <div class="pop-foot"><a href="https://www.google.com/maps/search/?api=1&amp;query=${lat.toFixed(6)},${lon.toFixed(6)}" target="_blank" rel="noopener">Open in Google Maps ↗</a><span class="pop-id" title="${esc(source.dataset_name)}">ID ${esc(ch.id[ri])}</span></div>`;
+  L.popup({ maxWidth: 320, offset: [0, -2] }).setLatLng([lat, lon]).setContent(html).openOn(map);
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -356,6 +714,8 @@ async function refresh() {
   renderLegend();
   renderHistogram();
   renderExportHint();
+  renderHubs();
+  if (tl.active) { tlSetPos(tl.pos); tlApply(); }
 }
 
 function buildView() {
@@ -391,9 +751,14 @@ function buildView() {
   // allocate
   const lons = new Float32Array(geoTotal), mercYs = new Float32Array(geoTotal);
   const chunkAt = new Int32Array(geoTotal), rowAt = new Int32Array(geoTotal), typeAt = new Uint8Array(geoTotal);
+  const dayAt = new Int32Array(geoTotal);
+  const cSum = new Map();   // city id -> [sum lat, sum lon, n]; drives the city bubbles
   let gi = 0;
   for (let ci = 0; ci < chunks.length; ci++) {
     const ch = chunks[ci].ch;
+    const cid = ch.key.split('/')[0];
+    let cs = cSum.get(cid);
+    if (!cs) { cs = [0, 0, 0]; cSum.set(cid, cs); }
     for (let i = 0; i < ch.n; i++) {
       const d = ch.day[i];
       if (d < fromDay || d > toDay) continue;
@@ -404,6 +769,8 @@ function buildView() {
       chunkAt[gi] = ci;
       rowAt[gi] = i;
       typeAt[gi] = ch.type[i];
+      dayAt[gi] = d;
+      cs[0] += ch.lat[i]; cs[1] += ch.lon[i]; cs[2]++;
       gi++;
     }
   }
@@ -419,8 +786,9 @@ function buildView() {
       months[monthIndex(d) - fromM]++;
     }
   }
-  viewAll = { chunks, total, geoTotal, months, fromM, toM, cityCounts, typeCounts };
-  view.lons = lons; view.mercYs = mercYs; view.n = gi;
+  const centroids = new Map([...cSum].filter(([, v]) => v[2] > 0).map(([k, v]) => [k, [v[0] / v[2], v[1] / v[2]]]));
+  viewAll = { chunks, total, geoTotal, months, fromM, toM, cityCounts, typeCounts, centroids };
+  view.lons = lons; view.mercYs = mercYs; view.dayAt = dayAt; view.n = gi;
   view.chunkRef = chunks.map(x => x.ch);
   view.chunkAt = chunkAt; view.rowAt = rowAt; view.typeAt = typeAt;
 }
@@ -435,11 +803,26 @@ function hideLoading() { $('#loading').hidden = true; }
 let toastTimer;
 function toast(t) { const el = $('#map-toast'); el.textContent = t; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.hidden = true, 3500); }
 
+let shownCount = 0, countRaf = 0;
+function setCount(n) {
+  const el = $('#stat-count');
+  cancelAnimationFrame(countRaf);
+  if (REDUCED || Math.abs(n - shownCount) < 2) { shownCount = n; el.textContent = fmt(n); return; }
+  const from = shownCount, t0 = performance.now(), dur = 750;
+  const tick = now => {
+    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    shownCount = Math.round(from + (n - from) * e);
+    el.textContent = fmt(shownCount);
+    if (k < 1) countRaf = requestAnimationFrame(tick);
+  };
+  countRaf = requestAnimationFrame(tick);
+}
+
 function renderStats() {
   const v = viewAll;
   if (!v) return;
   const shown = state.geoOnly ? v.geoTotal : v.total;
-  $('#stat-count').textContent = fmt(shown);
+  setCount(shown);
   const nCities = new Set(v.chunks.map(x => x.ch.key.split('/')[0])).size;
   $('#stat-geo').textContent = state.geoOnly
     ? `${fmt(v.geoTotal)} with coordinates`
@@ -490,16 +873,21 @@ function renderBreakdown() {
 
 function renderLegend() {
   const el = $('#legend-body');
+  const help = '<button type="button" class="lg-help" id="lg-help" title="How to read this map" aria-label="How to read this map">?</button>';
+  const spots = `<div class="lg-row lg-extra" style="margin-top:6px"><span class="lg-badge">1</span><span>Busiest spots in view. Click to zoom in.</span></div>
+      <div class="lg-row lg-extra"><span class="lg-rat">${ratSvg('run')}</span><span>Little rats are decoration, not real rat movement.</span></div>`;
   if (state.mode === 'heat') {
-    el.innerHTML = `<div class="lg-title">Complaint density</div>
+    el.innerHTML = `<div class="lg-title"><span>Complaint density</span>${help}</div>
       <div class="lg-ramp"></div>
       <div class="lg-ends"><span>Few nearby</span><span>Many nearby</span></div>
+      ${spots}
       <div class="lg-note">Brighter = more complaints close together, relative to what is in view. Zoom in and click a spot for details.</div>`;
   } else {
     const tc = viewAll ? viewAll.typeCounts : [];
     const keys = typeKeys.filter((k, i) => state.types.has(k) && (tc[i] || 0) > 0);
-    el.innerHTML = `<div class="lg-title">Complaint type</div>` +
+    el.innerHTML = `<div class="lg-title"><span>Complaint type</span>${help}</div>` +
       keys.map(k => `<div class="lg-row"><span class="lg-dot" style="background:${typeColor(k)}"></span>${esc(SHORT_TYPE[k] || k)}</div>`).join('') +
+      spots +
       `<div class="lg-note">One mark per complaint. Click a mark for details.</div>`;
   }
   document.querySelectorAll('.seg-btn').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === state.mode ? 'true' : 'false'));
@@ -564,6 +952,8 @@ function renderHistogram() {
     p.setAttribute('d', `M${x},${H - padB} L${x},${y + r} Q${x},${y} ${x + r},${y} L${x + bw - r},${y} Q${x + bw},${y} ${x + bw},${y + r} L${x + bw},${H - padB} Z`);
     p.setAttribute('fill', 'var(--amber)');
     p.setAttribute('opacity', '0.82');
+    p.setAttribute('class', 'hbar');
+    p.style.animationDelay = Math.min(i, 70) * 7 + 'ms';
     p.dataset.i = i;
     svg.appendChild(p);
   });
@@ -807,7 +1197,27 @@ function closeAbout() {
 function aboutKey(e) { if (e.key === 'Escape') closeAbout(); }
 
 // ---------- boot ----------
+function renderJump() {
+  const nav = $('#map-jump');
+  const cities = [...manifest.cities].sort((a, b) => b.count - a.count);
+  nav.innerHTML = '<button type="button" class="jump-chip all" data-j="*">All cities</button>' +
+    cities.map(c => `<button type="button" class="jump-chip" data-j="${esc(c.id)}">${esc(c.name)}</button>`).join('');
+  nav.addEventListener('click', e => {
+    const b = e.target.closest('.jump-chip');
+    if (!b) return;
+    if (b.dataset.j === '*') { fitToCities(manifest.cities.map(c => c.id)); return; }
+    const id = b.dataset.j;
+    if (!state.cities.has(id)) { state.cities.add(id); renderCities(); refresh(); }
+    fitToCities([id]);
+  });
+}
+function showHowto(show) {
+  $('#howto').hidden = !show;
+  if (!show) lsSet('ratline-howto-seen', '1');
+}
+
 async function boot() {
+  initDecor();
   const res = await fetch(DATA + 'manifest.json');
   manifest = await res.json();
   cityById = new Map(manifest.cities.map(c => [c.id, c]));
@@ -822,6 +1232,10 @@ async function boot() {
   initMap();
   fitToCities();
   fillAbout();
+  renderJump();
+  $('#timelapse').hidden = false;
+  tlUI();
+  if (!lsGet('ratline-howto-seen')) showHowto(true);
 
   // controls
   $('#date-from').addEventListener('change', e => { if (e.target.value) setDates(e.target.value, state.to); });
@@ -838,6 +1252,20 @@ async function boot() {
   $('#close-about').addEventListener('click', closeAbout);
   $('#about-backdrop').addEventListener('click', closeAbout);
   window.addEventListener('resize', () => { renderHistogram(); });
+
+  // timelapse + how-to
+  $('#tl-play').addEventListener('click', () => { tl.playing ? tlPause() : tlStart(); });
+  $('#tl-exit').addEventListener('click', tlExit);
+  $('#tl-range').addEventListener('input', e => {
+    if (!tl.active) { tl.active = true; tl.max = 0; }
+    map.closePopup();
+    tl.playing = false; cancelAnimationFrame(tl.raf);
+    tlSetPos(e.target.value / 1000);
+    tlApply();
+  });
+  $('#map-legend').addEventListener('click', e => { if (e.target.closest('#lg-help')) showHowto(true); });
+  $('#howto-x').addEventListener('click', () => showHowto(false));
+  $('#howto-ok').addEventListener('click', () => showHowto(false));
 
   await refresh();
   // debug/test handle (also handy for researchers poking at the data in devtools)

@@ -11,6 +11,9 @@ Ratline consolidates rodent-related complaints reported through municipal **311 
 - **Filter by standardized complaint type** (rat sighting, control request, proactive baiting, infestation, other).
 - **Download the filtered dataset as CSV** for exactly the cities and date range you selected, with latitude/longitude, both the original and standardized complaint classifications, and the source dataset for every record.
 - **Shareable views** — filters are stored in the URL.
+- **Easy-to-read map** — city bubbles when zoomed out, numbered "busiest spot" badges when zoomed in, a density heat map or per-type colours, and a one-click "How to read this map" card.
+- **Timelapse** — press play to watch complaints appear over time in a rolling window; scrub or change speed.
+- **Rat-themed UI** — animated rats, paw prints and a gutter lane in the side panel, plus little rats scurrying around the busiest spots. The animated rats are decoration only (they do not represent real rat movement) and everything respects `prefers-reduced-motion`.
 
 ## Cities covered
 
