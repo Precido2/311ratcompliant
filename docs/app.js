@@ -182,26 +182,36 @@ function initMap() {
       const pane = map.getPanes().overlayPane;
       this._canvas = L.DomUtil.create('canvas', 'leaflet-layer');
       this._canvas.style.pointerEvents = 'none';
-      this._fx = L.DomUtil.create('canvas', 'leaflet-layer fx-layer');   // scurrying rats live here
+      L.DomUtil.addClass(this._canvas, 'leaflet-zoom-animated');
+      this._fx = L.DomUtil.create('canvas', 'leaflet-layer fx-layer leaflet-zoom-animated');   // scurrying rats live here
       this._fx.style.pointerEvents = 'none';
       pane.appendChild(this._canvas);
       pane.appendChild(this._fx);
       fx.ctx = this._fx.getContext('2d');
       map.on('moveend zoomend resize', this._reset, this);
+      map.on('zoomanim', this._animateZoom, this);
       map.on('click', this._click, this);
       this._reset();
       fxStart();
     },
     onRemove() {
       map.off('moveend zoomend resize', this._reset, this);
+      map.off('zoomanim', this._animateZoom, this);
       map.off('click', this._click, this);
       fxStop();
       L.DomUtil.remove(this._canvas);
       L.DomUtil.remove(this._fx);
     },
+    _animateZoom(e) {
+      const scale = map.getZoomScale(e.zoom);
+      const offset = map._latLngBoundsToNewLayerBounds(map.getBounds(), e.zoom, e.center).min;
+      L.DomUtil.setTransform(this._canvas, offset, scale);
+      L.DomUtil.setTransform(this._fx, offset, scale);
+    },
     _reset() {
       const size = map.getSize();
       const topLeft = map.containerPointToLayerPoint([0, 0]);
+      fx.tl = topLeft;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       for (const cv of [this._canvas, this._fx]) {
         L.DomUtil.setPosition(cv, topLeft);
@@ -301,7 +311,7 @@ function initMap() {
     },
     _setSpots(spots) {
       const z = map.getZoom();
-      const sigPos = spots.map(s => Math.round(s.x / 8) + ',' + Math.round(s.y / 8)).join('|') + '@' + z;
+      const sigPos = spots.map(s => { const q = map.project(s.latlng, z); return Math.round(q.x / 16) + ',' + Math.round(q.y / 16); }).join('|') + '@' + z;
       const sigAll = sigPos + '#' + spots.map(s => s.count).join(',');
       if (sigAll !== this._sigAll) { this._sigAll = sigAll; syncHotspots(spots); }
       if (sigPos !== this._sigPos) { this._sigPos = sigPos; fxSpawn(spots); }
@@ -477,7 +487,7 @@ function renderHubs() {
 }
 
 // ---------- scurrying rats: a few per busy spot, darting and pausing to sniff ----------
-const fx = { rats: [], raf: 0, last: 0, ctx: null, w: 0, h: 0, dpr: 1 };
+const fx = { rats: [], raf: 0, last: 0, ctx: null, w: 0, h: 0, dpr: 1, tl: null };
 function fxStart() {
   if (REDUCED || fx.raf) return;
   fx.last = performance.now();
@@ -492,7 +502,7 @@ function fxSpawn(spots) {
     for (let j = 0; j < k && rats.length < 22; j++) {
       const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * R;
       rats.push({
-        cx: s.x, cy: s.y, R, x: s.x + Math.cos(a) * d, y: s.y + Math.sin(a) * d, tx: s.x, ty: s.y,
+        ll: s.latlng, cx: 0, cy: 0, R, x: Math.cos(a) * d, y: Math.sin(a) * d, tx: 0, ty: 0,
         ang: Math.random() * TAU, speed: 55 + Math.random() * 60, phase: Math.random() * 6,
         state: 'pause', t: Math.random() * 0.9, size: 0.8 + Math.random() * 0.3, seed: Math.random() * 10,
       });
@@ -532,7 +542,15 @@ function fxDraw(now) {
   const c = fx.ctx; if (!c) return;
   c.setTransform(fx.dpr, 0, 0, fx.dpr, 0, 0);
   c.clearRect(0, 0, fx.w, fx.h);
-  for (const r of fx.rats) drawRat(c, r, now / 1000);
+  if (!fx.tl) return;
+  for (const r of fx.rats) {
+    // anchor is a real map coordinate, so rats stay on their spot through pans and zooms
+    const p = map.latLngToLayerPoint(r.ll);
+    c.save();
+    c.translate(p.x - fx.tl.x, p.y - fx.tl.y);
+    drawRat(c, r, now / 1000);
+    c.restore();
+  }
 }
 // top-down rat, nose pointing along +x
 function drawRat(c, r, t) {
