@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-19T20:51:37.158Z",
+ "generated_at": "2026-12-21T15:55:29.011Z",
  "standardized_types": [
   {
    "key": "rat_sighting",
@@ -24,6 +24,62 @@
  ],
  "cities": [
   {
+   "id": "nyc",
+   "name": "New York City",
+   "state": "NY",
+   "population": 8300000,
+   "dataset_name": "311 Service Requests from 2020 to Present + 311 Service Requests from 2010 to 2019",
+   "source_url": "https://data.cityofnewyork.us/Social-Services/311-Service-Requests-from-2020-to-Present/erm2-nwe9",
+   "sources": [
+    {
+     "dataset_name": "311 Service Requests from 2020 to Present",
+     "source_url": "https://data.cityofnewyork.us/Social-Services/311-Service-Requests-from-2020-to-Present/erm2-nwe9"
+    },
+    {
+     "dataset_name": "311 Service Requests from 2010 to 2019",
+     "source_url": "https://data.cityofnewyork.us/City-Government/311-Service-Requests-from-2010-to-2019/76ig-c548"
+    }
+   ],
+   "platform": "Socrata",
+   "count": 261538,
+   "geolocated": 259901,
+   "missing_coords": 1637,
+   "proactive_count": 0,
+   "min_date": "2010-01-01",
+   "max_date": "2026-11-30",
+   "bbox": [
+    -74.25488643597797,
+    40.49862773316935,
+    -73.70077156693584,
+    40.912827652752576
+   ],
+   "years": {
+    "2010": 11189,
+    "2011": 10747,
+    "2012": 10571,
+    "2013": 11330,
+    "2014": 12056,
+    "2015": 15092,
+    "2016": 15720,
+    "2017": 17116,
+    "2018": 16007,
+    "2019": 16063,
+    "2020": 13925,
+    "2021": 19276,
+    "2022": 20985,
+    "2023": 20983,
+    "2024": 20400,
+    "2025": 16182,
+    "2026": 13896
+   },
+   "proactive_years": {},
+   "types": {
+    "rodent_infestation": 57682,
+    "rat_sighting": 174205,
+    "other_rodent": 29651
+   }
+  },
+  {
    "id": "chicago_hist",
    "name": "Chicago",
    "state": "IL",
@@ -41,19 +97,20 @@
     }
    ],
    "platform": "Socrata",
-   "count": 287648,
-   "geolocated": 287626,
-   "missing_coords": 22,
+   "count": 470471,
+   "geolocated": 470248,
+   "missing_coords": 223,
    "proactive_count": 0,
-   "min_date": "2006-07-27",
-   "max_date": "2018-04-24",
+   "min_date": "1999-11-29",
+   "max_date": "2024-09-30",
    "bbox": [
     -87.9199997040096,
     41.64534230142669,
     -87.52454291026628,
-    42.022537368525384
+    42.02293681068311
    ],
    "years": {
+    "1999": 1,
     "2006": 1,
     "2010": 188,
     "2011": 34330,
@@ -63,11 +120,106 @@
     "2015": 36391,
     "2016": 49972,
     "2017": 50880,
-    "2018": 7819
+    "2018": 38956,
+    "2019": 19954,
+    "2020": 27765,
+    "2021": 34162,
+    "2022": 25702,
+    "2023": 24385,
+    "2024": 19717
    },
    "proactive_years": {},
    "types": {
-    "rodent_control_request": 287648
+    "rodent_control_request": 470471
+   }
+  },
+  {
+   "id": "neworleans",
+   "name": "New Orleans",
+   "state": "LA",
+   "population": 380000,
+   "dataset_name": "311 OPCD Calls (2012-Present)",
+   "source_url": "https://data.nola.gov/311/311-OPCD-Calls-2012-Present/2jgv-pqrq",
+   "sources": [
+    {
+     "dataset_name": "311 OPCD Calls (2012-Present)",
+     "source_url": "https://data.nola.gov/311/311-OPCD-Calls-2012-Present/2jgv-pqrq"
+    }
+   ],
+   "platform": "Socrata",
+   "count": 6549,
+   "geolocated": 6527,
+   "missing_coords": 22,
+   "proactive_count": 0,
+   "min_date": "2019-01-01",
+   "max_date": "2026-12-19",
+   "bbox": [
+    -90.1357108584,
+    29.8970208966,
+    -89.7529895404,
+    30.1389547768
+   ],
+   "years": {
+    "2019": 4068,
+    "2020": 361,
+    "2021": 355,
+    "2022": 330,
+    "2023": 298,
+    "2024": 288,
+    "2025": 428,
+    "2026": 421
+   },
+   "proactive_years": {},
+   "types": {
+    "rat_sighting": 4828,
+    "other_rodent": 1721
+   }
+  },
+  {
+   "id": "dc",
+   "name": "Washington",
+   "state": "DC",
+   "population": 680000,
+   "dataset_name": "",
+   "source_url": "",
+   "sources": [
+    {
+     "dataset_name": "",
+     "source_url": ""
+    }
+   ],
+   "platform": "ArcGIS",
+   "count": 130611,
+   "geolocated": 130611,
+   "missing_coords": 0,
+   "proactive_count": 0,
+   "min_date": "2013-05-23",
+   "max_date": "2026-12-21",
+   "bbox": [
+    -81.5300851438082,
+    37.57758447116553,
+    -76.90976021196978,
+    38.99554716105737
+   ],
+   "years": {
+    "2013": 202,
+    "2014": 920,
+    "2015": 1779,
+    "2016": 3534,
+    "2017": 5311,
+    "2018": 5715,
+    "2019": 6608,
+    "2020": 8748,
+    "2021": 12211,
+    "2022": 13474,
+    "2023": 17833,
+    "2024": 16883,
+    "2025": 16685,
+    "2026": 20708
+   },
+   "proactive_years": {},
+   "types": {
+    "rodent_control_request": 130611
    }
   },
   {
@@ -84,26 +236,34 @@
     }
    ],
    "platform": "ArcGIS",
-   "count": 3509,
-   "geolocated": 3509,
-   "missing_coords": 0,
-   "proactive_count": 92491,
-   "min_date": "2022-01-01",
-   "max_date": "2022-08-29",
+   "count": 25256,
+   "geolocated": 25154,
+   "missing_coords": 102,
+   "proactive_count": 698488,
+   "min_date": "2018-01-01",
+   "max_date": "2022-12-31",
    "bbox": [
-    -76.71128752999994,
-    39.221258230000046,
-    -76.52973697999994,
-    39.37199576000006
+    -76.99999999999994,
+    39.20094879000004,
+    -76.43638903999994,
+    40.00000000000006
    ],
    "years": {
-    "2022": 3509
+    "2018": 4477,
+    "2019": 5560,
+    "2020": 4061,
+    "2021": 6216,
+    "2022": 4942
    },
    "proactive_years": {
-    "2022": 92491
+    "2018": 149523,
+    "2019": 143345,
+    "2020": 117726,
+    "2021": 153815,
+    "2022": 134079
    },
    "types": {
-    "rodent_control_request": 3509
+    "rodent_control_request": 25256
    }
   },
   {
@@ -146,6 +306,61 @@
    }
   },
   {
+   "id": "cincinnati",
+   "name": "Cincinnati",
+   "state": "OH",
+   "population": 310000,
+   "dataset_name": "Cincinnati 311 (Non-Emergency) Service Requests",
+   "source_url": "https://data.cincinnati-oh.gov/Government/Cincinnati-311-Non-Emergency-Service-Requests/gcej-gmiw",
+   "sources": [
+    {
+     "dataset_name": "Cincinnati 311 (Non-Emergency) Service Requests",
+     "source_url": "https://data.cincinnati-oh.gov/Government/Cincinnati-311-Non-Emergency-Service-Requests/gcej-gmiw"
+    }
+   ],
+   "platform": "Socrata",
+   "count": 5285,
+   "geolocated": 5285,
+   "missing_coords": 0,
+   "proactive_count": 0,
+   "min_date": "2006-08-24",
+   "max_date": "2026-12-17",
+   "bbox": [
+    -84.7084813219719,
+    39.0622867254816,
+    -84.3674710969164,
+    39.2204581672017
+   ],
+   "years": {
+    "2006": 5,
+    "2007": 230,
+    "2008": 248,
+    "2009": 213,
+    "2010": 294,
+    "2011": 227,
+    "2012": 235,
+    "2013": 319,
+    "2014": 239,
+    "2015": 209,
+    "2016": 293,
+    "2017": 290,
+    "2018": 301,
+    "2019": 302,
+    "2020": 277,
+    "2021": 326,
+    "2022": 271,
+    "2023": 259,
+    "2024": 228,
+    "2025": 225,
+    "2026": 294
+   },
+   "proactive_years": {},
+   "types": {
+    "rat_sighting": 4558,
+    "rodent_infestation": 727
+   }
+  },
+  {
    "id": "pittsburgh",
    "name": "Pittsburgh",
    "state": "PA",
@@ -159,12 +374,12 @@
     }
    ],
    "platform": "CKAN",
-   "count": 8496,
-   "geolocated": 8415,
+   "count": 8498,
+   "geolocated": 8417,
    "missing_coords": 81,
    "proactive_count": 0,
    "min_date": "2015-04-30",
-   "max_date": "2026-12-18",
+   "max_date": "2026-12-19",
    "bbox": [
     -80.08,
     40.34,
@@ -183,22 +398,24 @@
     "2023": 706,
     "2024": 563,
     "2025": 534,
-    "2026": 562
+    "2026": 564
    },
    "proactive_years": {},
    "types": {
-    "rodent_control_request": 8496
+    "rodent_control_request": 8498
    }
   }
  ],
  "totals": {
-  "complaints": 302911,
-  "geolocated": 302750,
-  "missing_coords": 161,
-  "proactive": 92491,
+  "complaints": 911466,
+  "geolocated": 909343,
+  "missing_coords": 2123,
+  "proactive": 698488,
   "by_type": {
-   "rodent_control_request": 299653,
-   "rodent_infestation": 3258
+   "rodent_infestation": 61667,
+   "rat_sighting": 183591,
+   "other_rodent": 31372,
+   "rodent_control_request": 634836
   }
  }
 }

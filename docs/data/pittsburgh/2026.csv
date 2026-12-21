@@ -561,3 +561,5 @@ id,date,type,type_orig,detail,lat,lon,src
 26-00123931,2026-12-16,rodent_control_request,Rodent Control,,40.45,-80.06,0
 26-00124184,2026-12-17,rodent_control_request,Rodent Control,,40.42,-80.01,0
 26-00124389,2026-12-18,rodent_control_request,Rodent Control,,40.41,-79.93,0
+26-00124638,2026-12-19,rodent_control_request,Rodent Control,,40.47,-80.03,0
+26-00124639,2026-12-19,rodent_control_request,Rodent Control,,40.47,-80.03,0
